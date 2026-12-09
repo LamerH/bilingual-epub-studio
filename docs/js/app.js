@@ -35,13 +35,13 @@ function updateModeUI() {
   $('adv-anchors').classList.toggle('hidden', !isEmbed);
   $('field-extras').classList.toggle('hidden', isEmbed);
 
-  $('role-a').textContent = isEmbed ? '书籍 A · 原文 / 来源' : '旧双语底本 EPUB';
-  $('role-b').textContent = isEmbed ? '书籍 B · 译文 / 目标' : '好中文译文 EPUB';
+  $('role-a').textContent = isEmbed ? '书籍 A · 原文 / 来源' : '双语底本 EPUB';
+  $('role-b').textContent = isEmbed ? '书籍 B · 译文 / 目标' : '目标译文 EPUB';
   if (!state.fileA) {
-    $('title-a').textContent = isEmbed ? '点击或拖拽原文 EPUB 到此处' : '点击或拖拽旧双语 EPUB 到此处';
+    $('title-a').textContent = isEmbed ? '点击或拖拽原文 EPUB 到此处' : '点击或拖拽双语底本 EPUB 到此处';
   }
   if (!state.fileB) {
-    $('title-b').textContent = isEmbed ? '点击或拖拽译文 EPUB 到此处' : '点击或拖拽好译文 EPUB 到此处';
+    $('title-b').textContent = isEmbed ? '点击或拖拽译文 EPUB 到此处' : '点击或拖拽目标译文 EPUB 到此处';
   }
   updatePreviewOrder();
 }
@@ -181,7 +181,7 @@ function renderSingleItemHtml(plan, d, planIdx, decIdx) {
   const badge = statusBadgeInfo(d);
   const stCls = d.status === 'confirmed' ? 'st-confirmed'
     : d.status === 'adjusted' ? 'st-adjusted'
-    : d.status === 'skipped' ? 'st-skipped' : '';
+      : d.status === 'skipped' ? 'st-skipped' : '';
 
   const baseIdxLabel = d.a.map((i) => `#${i}`).join(' + ');
   const baseText = d.a.map((i) => plan.aTexts[i] || '').join('\n');
