@@ -21,15 +21,24 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="epub-merge", description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    m = sub.add_parser("merge", help="merge a bilingual EPUB with a better Chinese-only EPUB")
-    m.add_argument("bilingual", help="bilingual JA/ZH EPUB (base book: Japanese + images are kept)")
-    m.add_argument("chinese", help="Chinese-only EPUB (good translation)")
+    m = sub.add_parser("merge", help="merge two EPUBs (swap mode or flexible-base embed mode)")
+    m.add_argument("bilingual", help="base EPUB (bilingual EPUB in swap mode; chosen Base EPUB in embed mode)")
+    m.add_argument("chinese", help="secondary EPUB (good translation in swap mode; injected EPUB in embed mode)")
     m.add_argument("-o", "--output", help="output EPUB path")
+    m.add_argument("--mode", choices=["swap", "embed"], default="swap",
+                   help="swap: replace ZH in bilingual base (default); embed: inject aligned paragraphs into chosen Base EPUB")
+    m.add_argument("--lang-pair", choices=["auto", "ja-zh", "en-zh", "en-fr", "zh-zh", "cross"], default="auto",
+                   help="language pair for alignment in embed mode (default auto)")
+    m.add_argument("--order", choices=["secondary-first", "base-first"], default="secondary-first",
+                   help="paragraph order in embed mode: secondary-first (original above base, default) or base-first")
+    m.add_argument("--extract-filter", default="auto",
+                   help="filter secondary EPUB paragraphs: auto|all|ja|zh|en|opacity|kobo|css:<pattern> (default auto)")
     m.add_argument("--report", help="write alignment report JSON here")
     m.add_argument("--names", help="names.csv: surface,romaji overrides")
-    m.add_argument("--no-romaji", action="store_true")
-    m.add_argument("--no-extras", action="store_true", help="do not append ZH-only extra chapters")
-    m.add_argument("--min-sim", type=float, default=0.25, help="below this a pair is not replaced")
+    m.add_argument("--ruby", choices=["none", "romaji", "hiragana"], default="none",
+                   help="extra ruby added over kanji (default none; original ruby is always kept)")
+    m.add_argument("--no-extras", action="store_true", help="do not append ZH-only extra chapters (swap mode)")
+    m.add_argument("--min-sim", type=float, default=0.25, help="below this a pair is not replaced/embedded")
     m.add_argument("--dry-run", action="store_true", help="align and report only; write no EPUB")
     m.add_argument("-v", "--verbose", action="store_true")
 
@@ -48,14 +57,28 @@ def main(argv: list[str] | None = None) -> int:
 
     if not args.output and not args.dry_run:
         ap.error("-o/--output is required unless --dry-run")
-    res = merge(args.bilingual, args.chinese, args.output,
-                Options(romaji=not args.no_romaji, extras=not args.no_extras, min_sim=args.min_sim,
-                        names_path=args.names), dry_run=args.dry_run)
+    res = merge(
+        args.bilingual,
+        args.chinese,
+        args.output,
+        Options(
+            mode=args.mode,
+            lang_pair=args.lang_pair,
+            order=args.order,
+            extract_filter=args.extract_filter,
+            ruby=args.ruby,
+            extras=not args.no_extras,
+            min_sim=args.min_sim,
+            names_path=args.names,
+        ),
+        dry_run=args.dry_run,
+    )
     if args.report:
         Path(args.report).write_text(json.dumps(res.report, ensure_ascii=False, indent=2), encoding="utf-8")
     s = res.report.get("summary", {})
-    print(f"replaced {s.get('paragraphs_replaced', 0)} paragraphs, {s.get('flagged', 0)} flagged; "
-          f"romaji ruby: {res.report.get('romaji', {}).get('ruby_added', 0)}; "
+    action = "embedded" if args.mode == "embed" else "replaced"
+    print(f"[{args.mode}] {action} {s.get('paragraphs_replaced', 0)} paragraphs, {s.get('flagged', 0)} flagged; "
+          f"extra ruby ({args.ruby}): {res.report.get('romaji', {}).get('ruby_added', 0)}; "
           f"extras: {len(res.report.get('extras', []))}")
     for f in res.report.get("normalised_files", []):
         print(f"  repaired {f['file']}: {'; '.join(f['fixes'])}")

@@ -1,4 +1,4 @@
-"""Core pipeline: align chapters/paragraphs, swap in the good Chinese, add romaji, write a clean EPUB."""
+"""Core pipeline: swap mode (bilingual base + good translation) and embed mode (flexible base + secondary EPUB)."""
 
 from __future__ import annotations
 
@@ -7,33 +7,60 @@ import logging
 import posixpath
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from lxml import etree
 
-from .align import Grams, align, align_chapters, similarity
+from .align import (
+    Grams,
+    align,
+    align_chapters,
+    align_chapters_multilingual,
+    align_multilingual,
+    detect_script,
+    resolve_pair_mode,
+    similarity,
+)
 from .epubio import Epub, validate
 from .ruby import Annotator, is_japanese_p, load_names
-from .xmlfix import XHTML_NS, XML_ID, parse_xhtml, serialize_xhtml
+from .xmlfix import XHTML_NS, parse_xhtml, serialize_xhtml
 
 log = logging.getLogger("epub-merge")
 NS = "{" + XHTML_NS + "}"
-P, A_TAG, DIV, BODY = NS + "p", NS + "a", NS + "div", NS + "body"
+P, A_TAG, DIV, BODY, HEAD, LINK = NS + "p", NS + "a", NS + "div", NS + "body", NS + "head", NS + "link"
 HEADINGS = {NS + f"h{i}" for i in range(1, 7)}
 OPEN_BRACKETS = "「『（(【《“‘"
+_KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
+_INLINE_KEEP = {"ruby", "rt", "rp", "rb", "rtc", "em", "strong", "i", "b", "sup", "sub", "br"}
+
+BILINGUAL_CSS = """\
+/* Bilingual EPUB Studio */
+p.bt-src, .bt-src {
+  opacity: 0.4;
+  margin-block-end: 0.2em;
+}
+p.bt-trans, .bt-trans {
+  opacity: 1;
+  margin-block-start: 0.15em;
+  margin-block-end: 0.9em;
+}
+"""
 
 
 @dataclass
 class Options:
-    romaji: bool = True
+    mode: str = "swap"             # swap (bilingual core replace) | embed (flexible base + secondary)
+    lang_pair: str = "auto"        # auto | ja-zh | en-zh | en-fr | zh-zh | cross
+    order: str = "secondary-first" # secondary-first (original above base) | base-first (base above secondary)
+    extract_filter: str = "auto"   # auto | all | ja | zh | en | opacity | kobo | css:<pattern>
+    ruby: str = "none"             # extra annotation: none | romaji | hiragana (original ruby is always kept)
     extras: bool = True
-    min_sim: float = 0.25      # below this a pair is NOT replaced
-    low_sim: float = 0.45      # below this a replaced pair is flagged for review
+    min_sim: float = 0.25          # below this a pair is NOT replaced/embedded
+    low_sim: float = 0.45          # below this a pair is flagged for review
     min_chapter_paragraphs: int = 5
     names_path: str | None = None
     # lines of the good translation that are scanner/uploader credits, not story text
     drop_patterns: tuple[str, ...] = (r"录入|轻之国度|图源|转自|百合会|LKID|扫图|仅供个人学习|禁作商业|更多小说与漫画",)
-    anchor_sim: float = 0.3    # neighbours must reach this for a dissimilar 1:1 pair to be trusted
+    anchor_sim: float = 0.3        # neighbours must reach this for a dissimilar 1:1 pair to be trusted
 
 
 @dataclass
@@ -59,6 +86,15 @@ def _is_toc(root) -> bool:
     return b is not None and "toc" in (b.get("class") or "")
 
 
+def _has_opacity_marker(el: etree._Element) -> bool:
+    st = (el.get("style") or "").replace(" ", "").lower()
+    return "opacity:0." in st
+
+
+def _is_marked_source_p(p: etree._Element) -> bool:
+    return is_japanese_p(p) or _has_opacity_marker(p)
+
+
 def _bilingual_zh_paragraphs(root) -> list[etree._Element]:
     out = []
     b = _body(root)
@@ -82,6 +118,152 @@ def _good_items(root, drop: re.Pattern | None = None) -> list[tuple[str, etree._
     return items
 
 
+def _detect_book_filter(docs: dict[str, etree._Element], spine: list[str], base_script: str) -> str:
+    """In auto mode, detect whether the secondary EPUB is bilingual (e.g. koboSpan / opacity:0.4) and pick filter."""
+    marked = 0
+    unmarked = 0
+    kana_p = 0
+    plain_p = 0
+    for n in spine:
+        root = docs.get(n)
+        if root is None or _is_toc(root):
+            continue
+        b = _body(root)
+        if b is None:
+            continue
+        for p in b.iter(P):
+            t = _clean(_text(p))
+            if not t:
+                continue
+            if _is_marked_source_p(p):
+                marked += 1
+            else:
+                unmarked += 1
+            if _KANA_RE.search(t):
+                kana_p += 1
+            else:
+                plain_p += 1
+    total = marked + unmarked
+    if total == 0:
+        return "all"
+    if marked >= 3 and unmarked >= 3 and 0.2 <= marked / total <= 0.8:
+        return "kobo_or_opacity" if base_script != "ja" else "non_marked"
+    if kana_p >= 3 and plain_p >= 3 and 0.25 <= kana_p / total <= 0.75:
+        return "ja" if base_script == "zh" else ("zh" if base_script == "ja" else "all")
+    return "all"
+
+
+def _match_filter(el: etree._Element, text: str, filt: str) -> bool:
+    if filt == "all":
+        return True
+    if filt == "kobo_or_opacity":
+        return _is_marked_source_p(el)
+    if filt == "non_marked":
+        return not _is_marked_source_p(el)
+    if filt == "kobo":
+        return is_japanese_p(el)
+    if filt == "opacity":
+        return _has_opacity_marker(el)
+    if filt == "ja":
+        return _is_marked_source_p(el) or bool(_KANA_RE.search(text))
+    if filt == "zh":
+        return not _is_marked_source_p(el) and not _KANA_RE.search(text)
+    if filt == "en":
+        lat = sum(1 for c in text if "A" <= c <= "Z" or "a" <= c <= "z")
+        return lat >= max(1, len(text) * 0.35)
+    if filt.startswith("css:"):
+        needle = filt[4:].strip().lower()
+        cls = (el.get("class") or "").lower()
+        st = (el.get("style") or "").replace(" ", "").lower()
+        return needle in cls or needle in st
+    return True
+
+
+def _extract_items(root: etree._Element, filt: str, drop: re.Pattern | None = None) -> list[tuple[str, etree._Element]]:
+    b = _body(root)
+    if b is None:
+        return []
+    out = []
+    for el in b.iter(P, *HEADINGS):
+        t = _clean(_text(el))
+        if not t:
+            continue
+        if drop and el.tag == P and drop.search(t):
+            continue
+        if _match_filter(el, t, filt):
+            out.append((t, el))
+    return out
+
+
+def _append_clean_inline(src: etree._Element, dst: etree._Element) -> None:
+    """Copy inline nodes from src into dst, preserving <ruby>/<rt> and stripping koboSpan/id/opacity."""
+    def _add_text(parent: etree._Element, s: str | None) -> None:
+        if not s:
+            return
+        if len(parent) == 0:
+            parent.text = (parent.text or "") + s
+        else:
+            parent[-1].tail = (parent[-1].tail or "") + s
+
+    def _walk(node: etree._Element, target: etree._Element) -> None:
+        _add_text(target, node.text)
+        for ch in node:
+            if not isinstance(ch.tag, str):
+                _add_text(target, ch.tail)
+                continue
+            local = ch.tag.rsplit("}", 1)[-1]
+            if local in _INLINE_KEEP:
+                new_el = etree.SubElement(target, NS + local)
+                if local != "br":
+                    _walk(ch, new_el)
+                _add_text(target, ch.tail)
+            else:
+                # Unwrap koboSpan / generic spans while keeping nested ruby & text
+                _walk(ch, target)
+                _add_text(target, ch.tail)
+
+    _walk(src, dst)
+
+
+def _add_class(el: etree._Element, cls: str) -> None:
+    cur = (el.get("class") or "").split()
+    if cls not in cur:
+        cur.append(cls)
+        el.set("class", " ".join(cur))
+
+
+def _inject_stylesheet(ep: Epub, docs: dict[str, etree._Element], modified_files: set[str]) -> None:
+    if not modified_files:
+        return
+    opf_path = ep.opf_path
+    opf_dir = posixpath.dirname(opf_path)
+    css_path = posixpath.normpath(posixpath.join(opf_dir, "bilingual-studio.css"))
+    ep.files[css_path] = BILINGUAL_CSS.encode("utf-8")
+
+    opf = etree.fromstring(ep.files[opf_path])
+    ons = "{http://www.idpf.org/2007/opf}"
+    manifest = opf.find(ons + "manifest")
+    if manifest is not None:
+        css_href = posixpath.relpath(css_path, opf_dir)
+        if not any(i.get("href") == css_href for i in manifest):
+            item = etree.Element(ons + "item", id="bilingual-studio-css", href=css_href)
+            item.set("media-type", "text/css")
+            manifest.append(item)
+            ep.files[opf_path] = etree.tostring(opf, encoding="utf-8", xml_declaration=True)
+
+    for n in modified_files:
+        root = docs.get(n)
+        if root is None:
+            continue
+        head = root.find(HEAD)
+        if head is None:
+            continue
+        rel = posixpath.relpath(css_path, posixpath.dirname(n))
+        if not any(l.get("href") == rel for l in head.iter(LINK)):
+            lnk = etree.SubElement(head, LINK, rel="stylesheet", type="text/css", href=rel)
+            lnk.tail = "\n"
+
+
 def _set_text(p: etree._Element, new: str, original: str) -> None:
     indent = original.startswith("\u3000") and not new.startswith(tuple(OPEN_BRACKETS))
     for ch in list(p):
@@ -92,9 +274,194 @@ def _set_text(p: etree._Element, new: str, original: str) -> None:
 def merge(bi_path: str, zh_path: str, out_path: str | None, opts: Options | None = None,
           dry_run: bool = False) -> Result:
     opts = opts or Options()
+    if opts.mode == "embed":
+        return _merge_embed(bi_path, zh_path, out_path, opts, dry_run=dry_run)
+    return _merge_swap(bi_path, zh_path, out_path, opts, dry_run=dry_run)
+
+
+def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Options,
+                 dry_run: bool = False) -> Result:
+    """Embed aligned paragraphs from Secondary EPUB into Base EPUB, preserving Base layout/images/extras."""
+    base, sec = Epub.read(base_path), Epub.read(sec_path)
+    result = Result()
+    report: dict = {
+        "mode": "embed",
+        "order": opts.order,
+        "chapters": [],
+        "normalised_files": [],
+        "extras": [],
+        "romaji": {},
+    }
+
+    # 1. Tolerant parse of every XHTML in Base & Secondary
+    base_docs: dict[str, etree._Element] = {}
+    for name, data in base.files.items():
+        if name.lower().endswith((".xhtml", ".html", ".htm")):
+            pr = parse_xhtml(data)
+            base_docs[name] = pr.root
+            if pr.notes:
+                report["normalised_files"].append({"file": name, "fixes": pr.notes})
+                log.info("repaired base %s: %s", name, "; ".join(pr.notes))
+
+    sec_spine = [n for n in sec.spine_paths() if n in sec.files and n.lower().endswith((".xhtml", ".html", ".htm"))]
+    sec_docs = {n: parse_xhtml(sec.files[n]).root for n in sec_spine}
+
+    # 2. Extract base chapters
+    drop = re.compile("|".join(opts.drop_patterns)) if opts.drop_patterns else None
+    base_spine = [n for n in base.spine_paths() if n in base_docs]
+    base_chs: list[tuple[str, list[tuple[str, etree._Element]]]] = []
+    for n in base_spine:
+        root = base_docs[n]
+        if _is_toc(root):
+            continue
+        items = _extract_items(root, "all", drop)
+        if sum(1 for _, e in items if e.tag == P) >= opts.min_chapter_paragraphs:
+            base_chs.append((n, items))
+
+    base_sample = [t for _, items in base_chs[:3] for t, _ in items[:40]]
+    base_script = detect_script(base_sample)
+
+    # 3. Extract secondary chapters with noise filtering
+    eff_filter = opts.extract_filter
+    if eff_filter == "auto":
+        eff_filter = _detect_book_filter(sec_docs, sec_spine, base_script)
+    report["extract_filter"] = eff_filter
+    sec_chs: list[tuple[str, list[tuple[str, etree._Element]]]] = []
+    for n in sec_spine:
+        root = sec_docs[n]
+        if _is_toc(root):
+            continue
+        items = _extract_items(root, eff_filter, drop)
+        if len(items) >= opts.min_chapter_paragraphs:
+            sec_chs.append((n, items))
+
+    sec_sample = [t for _, items in sec_chs[:3] for t, _ in items[:40]]
+    resolved_pair = resolve_pair_mode(base_sample, sec_sample, opts.lang_pair)
+    report["lang_pair_resolved"] = resolved_pair
+
+    # 4. Align chapters
+    matches = align_chapters_multilingual(
+        [[t for t, _ in items] for _, items in base_chs],
+        [[t for t, _ in items] for _, items in sec_chs],
+        mode=resolved_pair,
+    )
+    matched_base = {a for a, _, _ in matches}
+    for i, (n, _) in enumerate(base_chs):
+        if i not in matched_base:
+            report["chapters"].append({"base_file": n, "status": "kept_base_only"})
+
+    # 5. Paragraph alignment + injection
+    total_embedded = total_flagged = 0
+    modified_files: set[str] = set()
+    for ai, bj, csim in matches:
+        base_name, base_items = base_chs[ai]
+        sec_name, sec_items = sec_chs[bj]
+        a_texts = [t for t, _ in base_items]
+        b_texts = [t for t, _ in sec_items]
+        pairs = align_multilingual(a_texts, b_texts, mode=resolved_pair)
+        ch = {
+            "base_file": base_name,
+            "secondary_file": sec_name,
+            "chapter_similarity": round(csim, 3),
+            "base_paragraphs": len(a_texts),
+            "secondary_paragraphs": len(b_texts),
+            "embedded": 0,
+            "skipped": [],
+            "review": [],
+        }
+
+        def trusted(k: int) -> bool:
+            q = pairs[k]
+            return len(q.a) == 1 and len(q.b) == 1 and q.sim >= opts.anchor_sim
+
+        for k, pr in enumerate(pairs):
+            anchored = (
+                pr.a and pr.b and len(pr.a) == 1 and len(pr.b) == 1
+                and k > 0 and k + 1 < len(pairs) and trusted(k - 1) and trusted(k + 1)
+            )
+            if not pr.a or not pr.b:
+                continue
+            if pr.sim < opts.min_sim and not anchored:
+                ch["skipped"].append({
+                    "sim": round(pr.sim, 3),
+                    "base": " | ".join(a_texts[i] for i in pr.a)[:120],
+                    "secondary": " | ".join(b_texts[j] for j in pr.b)[:120],
+                })
+                continue
+
+            anchor_el = base_items[pr.a[0]][1]
+            parent = anchor_el.getparent()
+            if parent is None:
+                continue
+
+            # Build clean secondary element (preserving <ruby>/<rt>)
+            sec_p = etree.Element(P)
+            sec_p.set("class", "bt-src" if opts.order == "secondary-first" else "bt-trans")
+            for idx_b, j in enumerate(pr.b):
+                if idx_b > 0:
+                    if len(sec_p) == 0:
+                        sec_p.text = (sec_p.text or "") + " "
+                    else:
+                        sec_p[-1].tail = (sec_p[-1].tail or "") + " "
+                _append_clean_inline(sec_items[j][1], sec_p)
+
+            pos = parent.index(anchor_el)
+            if opts.order == "secondary-first":
+                parent.insert(pos, sec_p)
+                _add_class(anchor_el, "bt-trans")
+            else:
+                _add_class(anchor_el, "bt-src")
+                parent.insert(pos + 1, sec_p)
+
+            modified_files.add(base_name)
+            ch["embedded"] += 1
+            if pr.sim < opts.low_sim or len(pr.a) != len(pr.b):
+                ch["review"].append({
+                    "sim": round(pr.sim, 3),
+                    "shape": f"{len(pr.a)}:{len(pr.b)}",
+                    "base": " | ".join(a_texts[i] for i in pr.a)[:120],
+                    "secondary": " | ".join(b_texts[j] for j in pr.b)[:120],
+                })
+        total_embedded += ch["embedded"]
+        total_flagged += len(ch["review"]) + len(ch["skipped"])
+        report["chapters"].append(ch)
+        log.info("%s <- %s  sim=%.2f embedded=%d review=%d skipped=%d",
+                 base_name, sec_name, csim, ch["embedded"], len(ch["review"]), len(ch["skipped"]))
+
+    report["summary"] = {"paragraphs_replaced": total_embedded, "paragraphs_embedded": total_embedded, "flagged": total_flagged}
+
+    # 6. Inject CSS
+    _inject_stylesheet(base, base_docs, modified_files)
+
+    # 7. Optional extra ruby (default none)
+    if opts.ruby != "none":
+        ann = Annotator(load_names(opts.names_path), mode=opts.ruby)
+        for n in modified_files:
+            b = _body(base_docs[n])
+            if b is None:
+                continue
+            for p in b.iter(P):
+                if "bt-src" in (p.get("class") or "").split() and _KANA_RE.search(_text(p)):
+                    ann.annotate(p)
+        s = ann.stats
+        report["romaji"] = {"ruby_added": s.annotated, "kept_existing_ruby": s.skipped_existing}
+
+    # 8. Serialize + strict XML validation
+    for n, root in base_docs.items():
+        base.files[n] = serialize_xhtml(root)
+    result.errors = validate(base)
+    report["validation_errors"] = [{"file": f, "error": e} for f, e in result.errors]
+    result.report = report
+    if out_path and not dry_run:
+        base.write(out_path)
+    return result
+
+
+def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
+                dry_run: bool = False) -> Result:
     bi, zh = Epub.read(bi_path), Epub.read(zh_path)
     result = Result()
-    report: dict = {"chapters": [], "normalised_files": [], "extras": [], "romaji": {}}
+    report: dict = {"mode": "swap", "chapters": [], "normalised_files": [], "extras": [], "romaji": {}}
 
     # ---- 1. tolerant parse of every XHTML in the bilingual book -------------
     docs: dict[str, etree._Element] = {}
@@ -199,9 +566,9 @@ def merge(bi_path: str, zh_path: str, out_path: str | None, opts: Options | None
         _append_extras(bi, docs, last_bi, [zh_chs[j] for j in range(len(zh_chs)) if j not in matched_zh],
                        report)
 
-    # ---- 6. romaji ----------------------------------------------------------
-    if opts.romaji:
-        ann = Annotator(load_names(opts.names_path))
+    # ---- 6. optional ruby ---------------------------------------------------
+    if opts.ruby != "none":
+        ann = Annotator(load_names(opts.names_path), mode=opts.ruby)
         for n, root in docs.items():
             b = _body(root)
             if b is None:
@@ -212,7 +579,7 @@ def merge(bi_path: str, zh_path: str, out_path: str | None, opts: Options | None
         report["romaji"] = {"ruby_added": s.annotated, "kept_existing_ruby": s.skipped_existing,
                             "no_reading": s.skipped_noreading, "crossed_markup_boundary": s.skipped_boundary,
                             "unknown_words": dict(sorted(s.unknown.items(), key=lambda kv: -kv[1])[:50])}
-        log.info("romaji: %d ruby added, %d existing kept", s.annotated, s.skipped_existing)
+        log.info("ruby (%s): %d added, %d existing kept", opts.ruby, s.annotated, s.skipped_existing)
 
     # ---- 7. write normalised files + strict validation -----------------------
     for n, root in docs.items():

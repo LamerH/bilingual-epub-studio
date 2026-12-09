@@ -55,12 +55,16 @@ class Stats:
 
 
 class Annotator:
-    def __init__(self, names: dict[str, str] | None = None):
+    def __init__(self, names: dict[str, str] | None = None, mode: str = "romaji"):
         import fugashi  # lazy: heavy import
 
         self.tagger = fugashi.Tagger()
-        self.names = {k: to_romaji(v) for k, v in _BUILTIN_KANA.items()}
-        self.names.update(names or {})  # user names.csv wins
+        self.mode = mode  # "romaji" | "hiragana"
+        if mode == "hiragana":
+            self.names = dict(_BUILTIN_KANA)  # names.csv is romaji-only; ignored here
+        else:
+            self.names = {k: to_romaji(v) for k, v in _BUILTIN_KANA.items()}
+            self.names.update(names or {})  # user names.csv wins
         self._name_re = (
             re.compile("|".join(re.escape(k) for k in sorted(self.names, key=len, reverse=True)))
             if self.names else None
@@ -188,7 +192,7 @@ class Annotator:
                 else:
                     for part in self._split_okurigana(surface, rd):
                         if isinstance(part, tuple):
-                            pieces.append((part[0], to_romaji(part[1])))
+                            pieces.append((part[0], part[1] if self.mode == "hiragana" else to_romaji(part[1])))
                         else:
                             pieces.append(part)
                 cur = e

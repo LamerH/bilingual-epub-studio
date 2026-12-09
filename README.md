@@ -1,22 +1,49 @@
 # Bilingual EPUB Studio
 
-Merge a bilingual (JA/ZH) EPUB with a better Chinese-only translation:
+A zero-server **Web App** (GitHub Pages ready, 100% client-side) + **Python CLI** for creating clean bilingual EPUBs across any language pair.
 
-- keeps the Japanese text, illustrations, CSS and layout of the bilingual book;
-- adds Hepburn romaji (with macrons ā ī ū ē ō) as `<ruby>` over Japanese kanji (existing ruby is kept);
-- replaces the Chinese lines with the good translation (paragraph-level alignment);
-- appends Chinese-only extra chapters that the bilingual book lacks;
-- normalises every `.xhtml` (e.g. stray `<br>` / `</br>`) and strictly validates the result.
+## Features
 
-## Usage
+- **Flexible Base EPUB (`embed` mode)**: Merge any two EPUBs (e.g. JA + ZH, EN + ZH, EN + FR) and freely choose which book is the **Base** — preserving its layout, illustrations, CSS, TOC, and extra chapters.
+- **Bilingual Core Swap (`swap` mode)**: Keep the original language and illustrations of an existing bilingual EPUB, replace its translation with a better one, and append extra chapters.
+- **Smart Noise Filtering**: When extracting source text from an existing bilingual EPUB (such as Kobo/plugin-generated books with `koboSpan` or `opacity:0.4`), automatically filters out the old translation while preserving original `<ruby>` / `<rt>` furigana.
+- **Original-First Order & Dual-Tone Visual Hierarchy**: Places the original language above the translation by default (configurable), styling original paragraphs with `opacity: 0.4` (matching the soft muted tone of the bilingual base book) and translation paragraphs at full contrast.
+- **Visual Review Workbench (Web App)**: Side-by-side chapter-grouped review panel for all flagged low-similarity / non-1:1 pairs — confirm, re-select from neighboring paragraphs (`±6`), or skip before exporting the final EPUB.
+- **Strict XHTML Repair & Validation**: Repairs malformed tags (such as stray `</br>`, unclosed `<br>`, HTML entities) and runs strict XML validation on every output file.
+
+## Web App (GitHub Pages)
+
+The pure-ES-module, zero-build web app lives in [`docs/`](docs/):
+
+1. Enable **GitHub Pages** on your repository (`Settings -> Pages -> Source: Deploy from a branch -> /docs`).
+2. Or preview locally:
+   ```powershell
+   python -m http.server 8000 -d docs
+   ```
+   Then open `http://localhost:8000` in your browser. All EPUB processing happens locally in the browser; no files are uploaded.
+
+## Python CLI
 
 ```powershell
 uv sync
-uv run epub-merge merge bilingual.epub chinese.epub -o merged.epub --report merged.report.json -v
-uv run epub-merge validate merged.epub
+
+# 1. Flexible Base Embed mode (e.g. Good ZH as Base, JA extracted from bilingual/monolingual source)
+uv run epub-merge merge good_zh.epub source_ja.epub -o bilingual.epub --mode embed --report report.json
+
+# 2. Bilingual Swap mode (replace old ZH in a bilingual EPUB and append extras)
+uv run epub-merge merge bilingual.epub good_zh.epub -o merged.epub --mode swap --report report.json
+
+# 3. Strict XML validation
+uv run epub-merge validate bilingual.epub
 ```
 
-Options: `--names names.csv` (copy `names.example.csv`), `--no-romaji`, `--no-extras`, `--min-sim`, `--dry-run`.
+Key options:
+- `--mode swap|embed` (default `swap`)
+- `--lang-pair auto|ja-zh|en-zh|en-fr|zh-zh|cross` (default `auto`)
+- `--order secondary-first|base-first` (default `secondary-first`, original above base)
+- `--extract-filter auto|all|ja|zh|en|opacity|kobo|css:<pattern>` (default `auto`)
+- `--ruby none|romaji|hiragana` (default `none`; original `<ruby>` is always preserved)
+- `--names names.csv`, `--no-extras`, `--min-sim`, `--dry-run`
 
 ## Copyright
 

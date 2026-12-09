@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bilingual EPUB Studio — 纯本地通用双语电子书合成与校对工具</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Bilingual EPUB Studio</h1>
+        <p class="subtitle">通用多语言双语 EPUB 合成、双语书换芯 &amp; 待复查段落可视化校对工具</p>
+      </div>
+      <div class="privacy-badge">🔒 100% 浏览器本地处理 · 文件不上传</div>
+    </header>
+
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" id="tab-embed" data-mode="embed">
+        <strong>1. 自由母版融合（通用多语言）</strong>
+        <span>两本 EPUB 自由指定母版，按段嵌入原文（保留 &lt;ruby&gt; 注音、母版插图与特典）</span>
+      </button>
+      <button type="button" class="tab-btn" id="tab-swap" data-mode="swap">
+        <strong>2. 双语书换芯（Swap）</strong>
+        <span>以旧双语书为底本，保留原日文与插图，替换成好译文并追加末尾特典</span>
+      </button>
+    </div>
+
+    <section class="card">
+      <h2 class="section-title">第一步：选择两本 EPUB</h2>
+      <div class="drop-grid">
+        <div class="dropzone" id="dz-a">
+          <input type="file" id="file-a" accept=".epub,application/epub+zip" />
+          <div class="dz-role" id="role-a">书籍 A · 原文 / 来源</div>
+          <div class="dz-title" id="title-a">点击或拖拽原文 EPUB 到此处</div>
+          <div class="dz-meta" id="meta-a">支持纯单语书，也支持双语书（可自动滤除旧译文）</div>
+        </div>
+        <div class="dropzone" id="dz-b">
+          <input type="file" id="file-b" accept=".epub,application/epub+zip" />
+          <div class="dz-role" id="role-b">书籍 B · 译文 / 目标</div>
+          <div class="dz-title" id="title-b">点击或拖拽译文 EPUB 到此处</div>
+          <div class="dz-meta" id="meta-b">例如精排简中译文版（含高清插图与末尾特典）</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">第二步：母版与对齐选项</h2>
+      <div class="opts-grid">
+        <div class="field" id="field-base">
+          <label>母版选择（Base EPUB）</label>
+          <div class="radio-group">
+            <label class="radio-opt">
+              <input type="radio" name="baseChoice" value="b" checked />
+              <span>以<strong>书籍 B（译文版）</strong>为母版（保留好排版、插图与特典）</span>
+            </label>
+            <label class="radio-opt">
+              <input type="radio" name="baseChoice" value="a" />
+              <span>以<strong>书籍 A（原文版）</strong>为母版（保留原版排版与插图）</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field" id="field-order">
+          <label>段落上下顺序</label>
+          <div class="radio-group">
+            <label class="radio-opt">
+              <input type="radio" name="orderChoice" value="source-first" checked />
+              <span><strong>原文在上、译文在下</strong>（默认，防剧透）</span>
+            </label>
+            <label class="radio-opt">
+              <input type="radio" name="orderChoice" value="base-first" />
+              <span><strong>译文在上、原文在下</strong>（或母版在上）</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="field" id="field-lang">
+          <label for="opt-lang">语言对</label>
+          <select id="opt-lang">
+            <option value="auto">自动识别（推荐）</option>
+            <option value="ja-zh">中日（JA ↔ ZH，启用汉字同源词锚点）</option>
+            <option value="en-zh">英中（EN ↔ ZH，段长+对话+数字对齐）</option>
+            <option value="en-fr">英法 / 拉丁语系（EN ↔ FR 等）</option>
+            <option value="zh-zh">中中（ZH ↔ ZH）</option>
+            <option value="cross">其他跨语种通用</option>
+          </select>
+        </div>
+
+        <div class="field" id="field-filter">
+          <label for="opt-filter">副本杂音过滤（从双语书提取单语时）</label>
+          <select id="opt-filter">
+            <option value="auto">自动识别（双语书自动过滤旧译文，单语书保留全部）</option>
+            <option value="all">保留全部段落（纯单语书）</option>
+            <option value="ja">仅提取日文段落（保留原 &lt;ruby&gt; 注音）</option>
+            <option value="opacity">仅提取含 opacity:0.4 的段落</option>
+            <option value="kobo">仅提取含 koboSpan 的段落</option>
+            <option value="zh">仅提取中文段落</option>
+            <option value="en">仅提取英文段落</option>
+          </select>
+        </div>
+
+        <div class="field hidden" id="field-extras">
+          <label>特典处理（换芯模式）</label>
+          <label class="radio-opt">
+            <input type="checkbox" id="opt-extras" checked />
+            <span>将好译文多出的特典章节追加到正文末尾</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="preview-box" id="style-preview">
+        <div class="preview-label">双语视觉效果预览（原文 <code>opacity: 0.4</code> 柔和淡色，译文正常高对比度）</div>
+        <div id="preview-lines">
+          <p class="preview-src">別に、<ruby>仙台<rt>せんだい</rt></ruby>さんでなければならないという理由はない。</p>
+          <p class="preview-trans">其实也没有非要仙台同学不可的理由。</p>
+        </div>
+      </div>
+
+      <details class="advanced" id="adv-anchors">
+        <summary>高级选项：手动段落锚点校准（英中等跨语种微调）</summary>
+        <div class="field" style="margin-top: 10px;">
+          <label for="opt-anchors">锚点规则（每行一章，格式：<code>文件名: 母版段号=副本段号, ...</code>，段号从 0 开始）</label>
+          <textarea id="opt-anchors" rows="3" placeholder="例如：OEBPS/Text/Section0006.xhtml: 10=10, 45=47"></textarea>
+          <small>留空则完全自动对齐；如需精调某章英中错位，填入对应段号即可分段锁定。</small>
+        </div>
+      </details>
+    </section>
+
+    <section class="card">
+      <div class="actions">
+        <button type="button" class="btn-primary" id="btn-analyze" disabled>第三步：开始对齐分析</button>
+        <span id="ready-hint" class="dz-meta">请先选择两本 EPUB 文件</span>
+      </div>
+      <div class="progress-wrap" id="progress-wrap">
+        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-text" id="progress-text">准备中…</div>
+      </div>
+    </section>
+
+    <!-- Visual Review & Export Workbench -->
+    <section class="card result-card" id="review-card">
+      <div class="rv-header">
+        <div>
+          <h2 class="section-title" style="margin:0;">第四步：待复查段落可视化校对面板</h2>
+          <div class="dz-meta" id="rv-subtitle">检查低相似度或非 1:1 段落，调整完成后点击右侧「导出 EPUB」</div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn-secondary" id="btn-confirm-all">全部确认采用</button>
+          <button type="button" class="btn-primary" id="btn-export-top">导出 EPUB</button>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat"><div class="num" id="st-applied">0</div><div class="lbl" id="st-applied-lbl">将写入段落</div></div>
+        <div class="stat"><div class="num" id="st-chapters">0</div><div class="lbl">匹配章节</div></div>
+        <div class="stat"><div class="num warn" id="st-flagged">0</div><div class="lbl">待复查段落</div></div>
+        <div class="stat"><div class="num ok" id="st-resolved">0 / 0</div><div class="lbl">已人工校对</div></div>
+      </div>
+
+      <div class="rv-filters" id="rv-filters" style="margin-bottom: 12px;">
+        <button type="button" class="pill-btn active" data-filter="all">全部待复查</button>
+        <button type="button" class="pill-btn" data-filter="pending">仅看未处理</button>
+        <button type="button" class="pill-btn" data-filter="adjusted">已调整</button>
+        <button type="button" class="pill-btn" data-filter="skipped">已跳过</button>
+      </div>
+
+      <div id="rv-list"></div>
+
+      <div class="export-bar">
+        <div class="dz-meta">所有校对修改实时保存在本地，可随时多次导出验证</div>
+        <div class="actions">
+          <button type="button" class="btn-secondary" id="btn-download-report" disabled>下载对齐报告 JSON</button>
+          <button type="button" class="btn-primary" id="btn-export-bottom">应用校对并导出 EPUB</button>
+        </div>
+      </div>
+
+      <div class="export-status" id="export-status">
+        <span id="export-status-text"></span>
+        <button type="button" class="btn-secondary" id="btn-redownload">重新下载 EPUB</button>
+      </div>
+
+      <details style="margin-top: 14px;">
+        <summary style="cursor:pointer; font-size:0.86rem; color:var(--muted);">查看全部章节对齐汇总表</summary>
+        <div id="chapter-table-wrap"></div>
+      </details>
+    </section>
+
+    <footer>
+      Bilingual EPUB Studio · 纯前端零服务器 · 同步提供 Python CLI（<code>epub-merge</code>）
+    </footer>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
