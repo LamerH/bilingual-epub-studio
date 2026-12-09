@@ -48,19 +48,36 @@ function updateModeUI() {
 
 function updatePreviewOrder() {
   const orderChoice = document.querySelector('input[name="orderChoice"]:checked')?.value || 'source-first';
-  const fold = $('opt-fold').checked;
-  const foldLabel = ($('opt-fold-label').value || '').trim() || '译文';
-  $('fold-label-row').classList.toggle('hidden', !fold);
-
-  $('preview-label').innerHTML = fold
-    ? '折叠学习模式预览（原文清晰展示，点击下方 <code>&lt;details&gt;</code> 展开译文试一试！）'
-    : '双语视觉效果预览（原文 <code>opacity: 0.4</code> 柔和淡色，译文正常高对比度）';
+  const disp = $('opt-display').value;
+  const rawLbl = ($('opt-fold-label').value || '').trim();
+  const label = rawLbl || (disp === 'popup' ? '译' : '译文');
+  $('fold-label-row').classList.toggle('hidden', disp === 'parallel');
 
   const box = $('preview-lines');
-  const srcHtml = `<p class="preview-src${fold ? ' primary' : ''}">別に、<ruby>仙台<rt>せんだい</rt></ruby>さんでなければならないという理由はない。</p>`;
-  const transHtml = fold
-    ? `<details class="preview-fold"><summary>${escapeHtml(foldLabel)}</summary><p class="preview-trans">其实也没有非要仙台同学不可的理由。</p></details>`
-    : '<p class="preview-trans">其实也没有非要仙台同学不可的理由。</p>';
+  if (disp === 'popup') {
+    $('preview-label').innerHTML = 'EPUB3 弹窗译文预览（Koodo / Apple Books 原生弹窗：试着点击段尾的 <code>[' + escapeHtml(label) + ']</code>！）';
+    box.innerHTML = `
+      <p class="preview-src primary">別に、<ruby>仙台<rt>せんだい</rt></ruby>さんでなければならないという理由はない。<button type="button" class="preview-noteref" id="preview-popup-btn">${escapeHtml(label)}</button></p>
+      <div class="preview-popup-bubble hidden" id="preview-popup-bubble">其实也没有非要仙台同学不可的理由。（再次点击关闭）</div>`;
+    const btn = $('preview-popup-btn');
+    const bub = $('preview-popup-bubble');
+    if (btn && bub) btn.addEventListener('click', () => bub.classList.toggle('hidden'));
+    return;
+  }
+
+  if (disp === 'details') {
+    $('preview-label').innerHTML = '原生 <code>&lt;details&gt;</code> 折叠预览（原文清晰展示，点击下方展开译文）';
+    const srcHtml = '<p class="preview-src primary">別に、<ruby>仙台<rt>せんだい</rt></ruby>さんでなければならないという理由はない。</p>';
+    const transHtml = `<details class="preview-fold"><summary>${escapeHtml(label)}</summary><p class="preview-trans">其实也没有非要仙台同学不可的理由。</p></details>`;
+    box.innerHTML = (state.mode === 'swap' || orderChoice === 'source-first')
+      ? srcHtml + transHtml
+      : transHtml + srcHtml;
+    return;
+  }
+
+  $('preview-label').innerHTML = '双语视觉效果预览（原文 <code>opacity: 0.4</code> 柔和淡色，译文正常高对比度）';
+  const srcHtml = '<p class="preview-src">別に、<ruby>仙台<rt>せんだい</rt></ruby>さんでなければならないという理由はない。</p>';
+  const transHtml = '<p class="preview-trans">其实也没有非要仙台同学不可的理由。</p>';
   box.innerHTML = (state.mode === 'swap' || orderChoice === 'source-first')
     ? srcHtml + transHtml
     : transHtml + srcHtml;
@@ -336,8 +353,8 @@ async function runAnalyze() {
       order,
       srcRole,
       extractFilter: $('opt-filter').value,
-      foldTranslation: $('opt-fold').checked,
-      foldLabel: ($('opt-fold-label').value || '').trim() || '译文',
+      display: $('opt-display').value,
+      foldLabel: ($('opt-fold-label').value || '').trim(),
       extras: $('opt-extras').checked,
       manualAnchors: parseManualAnchors($('opt-anchors').value),
     };
@@ -374,17 +391,18 @@ async function runExport() {
   setProgress(5, '正在根据校对结果生成 EPUB…');
 
   try {
-    // Allow toggling <details> fold option before export without re-running alignment or losing manual review edits
-    state.session.cfg.foldTranslation = $('opt-fold').checked;
-    state.session.cfg.foldLabel = ($('opt-fold-label').value || '').trim() || '译文';
+    // Allow switching display mode (parallel / popup / details) before export without losing manual review edits
+    const disp = $('opt-display').value;
+    state.session.cfg.display = disp;
+    state.session.cfg.foldTranslation = disp === 'details';
+    state.session.cfg.foldLabel = ($('opt-fold-label').value || '').trim();
 
     const { bytes, report, errors } = await buildFromSession(state.session, setProgress);
     state.outputBytes = bytes;
     state.report = report;
     const stem = state.baseFileName.replace(/\.epub$/i, '');
-    state.outputName = state.session.cfg.foldTranslation
-      ? `${stem}_bilingual_fold.epub`
-      : `${stem}_bilingual.epub`;
+    const suffix = disp === 'popup' ? '_bilingual_popup.epub' : (disp === 'details' ? '_bilingual_fold.epub' : '_bilingual.epub');
+    state.outputName = `${stem}${suffix}`;
 
     $('btn-download-report').disabled = false;
     const stBox = $('export-status');
@@ -485,7 +503,7 @@ $('btn-confirm-all').addEventListener('click', () => {
 $('tab-embed').addEventListener('click', () => { state.mode = 'embed'; updateModeUI(); });
 $('tab-swap').addEventListener('click', () => { state.mode = 'swap'; updateModeUI(); });
 document.querySelectorAll('input[name="orderChoice"]').forEach((r) => r.addEventListener('change', updatePreviewOrder));
-$('opt-fold').addEventListener('change', updatePreviewOrder);
+$('opt-display').addEventListener('change', updatePreviewOrder);
 $('opt-fold-label').addEventListener('input', updatePreviewOrder);
 $('btn-analyze').addEventListener('click', runAnalyze);
 $('btn-export-top').addEventListener('click', runExport);

@@ -225,3 +225,50 @@ def test_embed_mode_details_fold(tmp_path: Path):
     # Extra chapter without original counterpart must NOT be folded
     extra_txt = out.files["OEBPS/text/extra1.xhtml"].decode("utf-8")
     assert "<details" not in extra_txt and "特典一。" in extra_txt
+
+
+def test_embed_mode_popup_footnote(tmp_path: Path):
+    base_ep = tmp_path / "good_zh.epub"
+    sec_ep = tmp_path / "source_ja.epub"
+    out_ep = tmp_path / "out_popup.epub"
+
+    zh_body = (
+        "<p>其实也没有非要仙台同学不可的理由。</p>"
+        "<p>一周一次，每次三小时。</p>"
+        "<p>我会付给她五千圆。</p>"
+        "<p>「宫城，拿这个的下一集给我。」</p>"
+        "<p>「你自己拿啦。」</p>"
+    )
+    extra_body = "<p>特典一。</p><p>特典二。</p><p>特典三。</p><p>特典四。</p><p>特典五。</p>"
+    _make_mini_epub(base_ep, [("ch1.xhtml", zh_body), ("extra1.xhtml", extra_body)])
+
+    ja_body = (
+        '<p>別に、<ruby>仙台<rt>せんだい</rt></ruby>さんでなければならない理由はない。</p>'
+        "<p>週に一回、三時間。</p>"
+        "<p>五千円を払う。</p>"
+        "<p>「宮城、これの次の巻を取って」</p>"
+        "<p>「自分で取ってよ」</p>"
+    )
+    _make_mini_epub(sec_ep, [("p1.xhtml", ja_body)])
+
+    res = merge(
+        str(base_ep),
+        str(sec_ep),
+        str(out_ep),
+        Options(mode="embed", order="secondary-first", display="popup"),
+    )
+    assert not res.errors
+    assert res.report["summary"]["paragraphs_embedded"] == 5
+
+    out = Epub.read(out_ep)
+    assert not validate(out)
+    ch1_txt = out.files["OEBPS/text/ch1.xhtml"].decode("utf-8")
+    assert 'epub:type="noteref"' in ch1_txt
+    assert 'href="#bt-fn-1"' in ch1_txt
+    assert 'epub:type="footnote"' in ch1_txt
+    assert 'id="bt-fn-1"' in ch1_txt
+    assert "<ruby>仙台<rt>せんだい</rt></ruby>" in ch1_txt
+    assert 'class="bt-src bt-src-primary"' in ch1_txt
+    # Extra chapter without original counterpart stays untouched
+    extra_txt = out.files["OEBPS/text/extra1.xhtml"].decode("utf-8")
+    assert "noteref" not in extra_txt and "特典一。" in extra_txt

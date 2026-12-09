@@ -29,6 +29,7 @@ import {
   serializeXml,
 } from './xmlfix.js';
 
+const EPUB_NS = 'http://www.idpf.org/2007/ops';
 const HEADINGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const INLINE_KEEP = new Set(['ruby', 'rt', 'rp', 'rb', 'rtc', 'em', 'strong', 'i', 'b', 'sup', 'sub', 'br']);
 const OPEN_BRACKETS = new Set(['「', '『', '（', '(', '【', '《', '“', '‘']);
@@ -66,6 +67,27 @@ details.bt-fold > summary.bt-fold-summary {
 details.bt-fold > p.bt-trans {
   margin-block-start: 0.2em;
   margin-block-end: 0.25em;
+}
+a.bt-note-ref {
+  font-size: 0.72em;
+  vertical-align: super;
+  margin-inline-start: 0.25em;
+  padding: 0.05em 0.3em;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.65;
+  text-decoration: none;
+  line-height: 1;
+}
+section.bt-footnotes {
+  margin-block-start: 2em;
+  padding-block-start: 0.8em;
+  border-top: 1px solid currentColor;
+  font-size: 0.88em;
+  opacity: 0.85;
+}
+aside.bt-footnote {
+  margin-block-end: 0.5em;
 }
 `;
 
@@ -206,6 +228,64 @@ function addClass(el, cls) {
     cur.push(cls);
     el.setAttribute('class', cur.join(' '));
   }
+}
+
+function effectiveDisplay(cfg) {
+  if (cfg.display === 'popup' || cfg.display === 'details') return cfg.display;
+  if (cfg.foldTranslation) return 'details';
+  return 'parallel';
+}
+
+function effectiveLabel(cfg, disp) {
+  const lbl = (cfg.foldLabel || '').trim();
+  if (lbl) return lbl;
+  return disp === 'popup' ? '译' : '译文';
+}
+
+function ensureEpubNamespace(doc) {
+  const html = doc.documentElement;
+  if (html && !html.getAttribute('xmlns:epub')) {
+    html.setAttributeNS('http://www.w3.org/2000/xmlns/', 'xmlns:epub', EPUB_NS);
+  }
+}
+
+function ensureFootnotesSection(doc) {
+  ensureEpubNamespace(doc);
+  const body = getBody(doc);
+  let sec = body.querySelector('section.bt-footnotes');
+  if (!sec) {
+    sec = doc.createElementNS(XHTML_NS, 'section');
+    sec.setAttribute('class', 'bt-footnotes');
+    sec.setAttributeNS(EPUB_NS, 'epub:type', 'footnotes');
+    body.appendChild(sec);
+  }
+  return sec;
+}
+
+function moveToPopupFootnote(doc, srcEl, transEl, noteNum, label = '译') {
+  ensureEpubNamespace(doc);
+  const fnId = `bt-fn-${noteNum}`;
+  const refId = `bt-ref-${noteNum}`;
+
+  const a = doc.createElementNS(XHTML_NS, 'a');
+  a.setAttribute('class', 'bt-note-ref');
+  a.setAttributeNS(EPUB_NS, 'epub:type', 'noteref');
+  a.setAttribute('role', 'doc-noteref');
+  a.setAttribute('id', refId);
+  a.setAttribute('href', `#${fnId}`);
+  a.textContent = label;
+  srcEl.appendChild(a);
+
+  if (transEl.parentNode) transEl.parentNode.removeChild(transEl);
+
+  const sec = ensureFootnotesSection(doc);
+  const aside = doc.createElementNS(XHTML_NS, 'aside');
+  aside.setAttribute('class', 'bt-footnote');
+  aside.setAttributeNS(EPUB_NS, 'epub:type', 'footnote');
+  aside.setAttribute('role', 'doc-footnote');
+  aside.setAttribute('id', fnId);
+  aside.appendChild(transEl);
+  sec.appendChild(aside);
 }
 
 function wrapInFold(el, doc, label = '译文') {
@@ -375,8 +455,9 @@ export async function analyzeMerge(baseBuf, secBuf, opts = {}, onProgress = () =
     order: 'secondary-first', // 'secondary-first' | 'base-first'
     srcRole: 'secondary',     // which side is the Original language (gets opacity: 0.4 .bt-src)
     extractFilter: 'auto',    // 'auto' | 'all' | 'ja' | 'zh' | 'en' | 'opacity' | 'kobo' | 'css:...'
-    foldTranslation: false,   // wrap translation paragraphs in native <details><summary>...</summary></details>
-    foldLabel: '译文',
+    display: 'parallel',      // 'parallel' | 'popup' | 'details'
+    foldTranslation: false,   // legacy alias for display: 'details'
+    foldLabel: '',
     extras: true,
     minSim: 0.25,
     lowSim: 0.45,
@@ -564,10 +645,15 @@ export async function buildFromSession(session, onProgress = () => {}) {
   for (const n of secSpine) secDocs.set(n, parseXhtml(sec.files.get(n)).doc);
   await tick();
 
+  const effDisplay = effectiveDisplay(cfg);
+  const effLabel = effectiveLabel(cfg, effDisplay);
+  const isHiddenTrans = effDisplay === 'popup' || effDisplay === 'details';
+
   const report = {
     mode: cfg.mode,
     order: cfg.order,
-    fold_translation: !!cfg.foldTranslation,
+    display: effDisplay,
+    fold_translation: effDisplay === 'details',
     extract_filter: session.extractFilter,
     lang_pair_resolved: session.resolvedPair,
     chapters: [],
@@ -612,6 +698,7 @@ export async function buildFromSession(session, onProgress = () => {}) {
       };
 
       const secIsSrc = cfg.srcRole === 'secondary';
+      let noteCounter = 0;
 
       for (const d of plan.decisions) {
         if (d.action !== 'apply' || !d.b.length) {
@@ -630,7 +717,7 @@ export async function buildFromSession(session, onProgress = () => {}) {
         if (!parent) continue;
 
         const secP = baseDoc.createElementNS(XHTML_NS, 'p');
-        secP.setAttribute('class', secIsSrc ? (cfg.foldTranslation ? 'bt-src bt-src-primary' : 'bt-src') : 'bt-trans');
+        secP.setAttribute('class', secIsSrc ? (isHiddenTrans ? 'bt-src bt-src-primary' : 'bt-src') : 'bt-trans');
         d.b.forEach((j, idxB) => {
           const sItem = secItems[j];
           if (!sItem) return;
@@ -639,19 +726,30 @@ export async function buildFromSession(session, onProgress = () => {}) {
         });
 
         addClass(anchorEl, secIsSrc ? 'bt-trans' : 'bt-src');
-        if (!secIsSrc && cfg.foldTranslation) addClass(anchorEl, 'bt-src-primary');
+        if (!secIsSrc && isHiddenTrans) addClass(anchorEl, 'bt-src-primary');
         if (cfg.order === 'secondary-first') {
           parent.insertBefore(secP, anchorEl);
         } else {
           parent.insertBefore(secP, anchorEl.nextSibling);
         }
-        if (cfg.foldTranslation) {
+
+        if (effDisplay === 'details') {
           if (secIsSrc) {
             if ((anchorEl.localName || '').toLowerCase() === 'p') {
-              wrapInFold(anchorEl, baseDoc, cfg.foldLabel);
+              wrapInFold(anchorEl, baseDoc, effLabel);
             }
           } else {
-            wrapInFold(secP, baseDoc, cfg.foldLabel);
+            wrapInFold(secP, baseDoc, effLabel);
+          }
+        } else if (effDisplay === 'popup') {
+          if (secIsSrc) {
+            if ((anchorEl.localName || '').toLowerCase() === 'p') {
+              noteCounter++;
+              moveToPopupFootnote(baseDoc, secP, anchorEl, noteCounter, effLabel);
+            }
+          } else {
+            noteCounter++;
+            moveToPopupFootnote(baseDoc, anchorEl, secP, noteCounter, effLabel);
           }
         }
 
@@ -688,6 +786,7 @@ export async function buildFromSession(session, onProgress = () => {}) {
         review: [],
       };
 
+      let noteCounter = 0;
       for (const d of plan.decisions) {
         if (d.action !== 'apply' || !d.b.length) {
           chRep.kept_original.push({
@@ -702,10 +801,24 @@ export async function buildFromSession(session, onProgress = () => {}) {
         if (!first) continue;
         const newText = d.b.map((j) => zhItems[j]?.text || '').join('');
         setTextPreservingIndent(first, newText, first.textContent || '', baseDoc);
-        if (cfg.foldTranslation) {
+        if (effDisplay === 'details') {
           addClass(first, 'bt-trans');
-          wrapInFold(first, baseDoc, cfg.foldLabel);
+          wrapInFold(first, baseDoc, effLabel);
           modifiedFiles.add(plan.baseFile);
+        } else if (effDisplay === 'popup') {
+          const prev = first.previousElementSibling;
+          if (prev && (prev.localName || '').toLowerCase() === 'p' && isKoboJapaneseP(prev)) {
+            const st = prev.getAttribute('style') || '';
+            if (/opacity/i.test(st)) {
+              const newSt = st.replace(/opacity\s*:\s*[^;]+;?/gi, '').trim();
+              if (newSt) prev.setAttribute('style', newSt);
+              else prev.removeAttribute('style');
+            }
+            addClass(first, 'bt-trans');
+            noteCounter++;
+            moveToPopupFootnote(baseDoc, prev, first, noteCounter, effLabel);
+            modifiedFiles.add(plan.baseFile);
+          }
         }
         for (const i of d.a.slice(1)) {
           const extraP = biPs[i];
@@ -735,11 +848,11 @@ export async function buildFromSession(session, onProgress = () => {}) {
   };
 
   if (cfg.mode === 'embed') {
-    onProgress(80, cfg.foldTranslation ? '正在注入双语与折叠样式…' : '正在注入双语样式（opacity: 0.4 原文配色）…');
+    onProgress(80, isHiddenTrans ? '正在注入双语与交互样式…' : '正在注入双语样式（opacity: 0.4 原文配色）…');
     injectStylesheet(base, baseDocs, modifiedFiles);
   } else {
-    if (cfg.foldTranslation && modifiedFiles.size) {
-      onProgress(80, '正在注入译文折叠样式…');
+    if (isHiddenTrans && modifiedFiles.size) {
+      onProgress(80, '正在注入译文展示样式…');
       injectStylesheet(base, baseDocs, modifiedFiles);
     }
     // TOC title swap + extras append in swap mode

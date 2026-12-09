@@ -103,16 +103,17 @@
           </select>
         </div>
 
-        <div class="field" id="field-fold">
-          <label>译文折叠（&lt;details&gt; 学习模式）</label>
-          <label class="radio-opt">
-            <input type="checkbox" id="opt-fold" />
-            <span>将目标译文折叠到原生 <code>&lt;details&gt;</code> 标签中（点击展开查看）</span>
-          </label>
+        <div class="field" id="field-display">
+          <label for="opt-display">译文展示方式（支持随时切换重导出）</label>
+          <select id="opt-display">
+            <option value="parallel">直接上下对照（默认：原文柔和淡色，译文高对比度）</option>
+            <option value="popup">EPUB3 弹窗译文（推荐 Koodo / Apple Books：点段尾「译」弹窗）</option>
+            <option value="details">原生 &lt;details&gt; 折叠标签（适合支持 HTML5 折叠的阅读器）</option>
+          </select>
           <div class="fold-label-row hidden" id="fold-label-row">
-            <input type="text" id="opt-fold-label" value="译文" maxlength="20" placeholder="折叠按钮文字，如：译文 / Translation" />
+            <input type="text" id="opt-fold-label" value="" maxlength="20" placeholder="自定义按钮文字（留空默认：弹窗用「译」、折叠用「译文」）" />
           </div>
-          <small>采用标准 HTML5 &lt;details&gt;，无需 JS，支持随时切换后重新导出（不丢失人工校对）。</small>
+          <small>导出前可随时在三种模式间切换并多次导出，不会丢失下方人工校对记录。</small>
         </div>
 
         <div class="field hidden" id="field-extras">

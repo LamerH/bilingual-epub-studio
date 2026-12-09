@@ -26,8 +26,10 @@ from .xmlfix import XHTML_NS, parse_xhtml, serialize_xhtml
 
 log = logging.getLogger("epub-merge")
 NS = "{" + XHTML_NS + "}"
+EPUB_NS = "http://www.idpf.org/2007/ops"
+EPUB_TYPE = "{" + EPUB_NS + "}type"
 P, A_TAG, DIV, BODY, HEAD, LINK = NS + "p", NS + "a", NS + "div", NS + "body", NS + "head", NS + "link"
-DETAILS, SUMMARY = NS + "details", NS + "summary"
+DETAILS, SUMMARY, ASIDE, SECTION = NS + "details", NS + "summary", NS + "aside", NS + "section"
 HEADINGS = {NS + f"h{i}" for i in range(1, 7)}
 OPEN_BRACKETS = "「『（(【《“‘"
 _KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
@@ -65,6 +67,27 @@ details.bt-fold > p.bt-trans {
   margin-block-start: 0.2em;
   margin-block-end: 0.25em;
 }
+a.bt-note-ref {
+  font-size: 0.72em;
+  vertical-align: super;
+  margin-inline-start: 0.25em;
+  padding: 0.05em 0.3em;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.65;
+  text-decoration: none;
+  line-height: 1;
+}
+section.bt-footnotes {
+  margin-block-start: 2em;
+  padding-block-start: 0.8em;
+  border-top: 1px solid currentColor;
+  font-size: 0.88em;
+  opacity: 0.85;
+}
+aside.bt-footnote {
+  margin-block-end: 0.5em;
+}
 """
 
 
@@ -74,8 +97,9 @@ class Options:
     lang_pair: str = "auto"        # auto | ja-zh | en-zh | en-fr | zh-zh | cross
     order: str = "secondary-first" # secondary-first (original above base) | base-first (base above secondary)
     extract_filter: str = "auto"   # auto | all | ja | zh | en | opacity | kobo | css:<pattern>
-    fold_translation: bool = False # wrap translation paragraphs in native <details><summary>...</summary></details>
-    fold_label: str = "译文"        # summary label for folded translation blocks
+    display: str = "parallel"      # parallel | popup (EPUB3 noteref+footnote) | details (<details> fold)
+    fold_translation: bool = False # legacy alias for display="details"
+    fold_label: str = ""           # custom label (default: "译" for popup, "译文" for details)
     ruby: str = "none"             # extra annotation: none | romaji | hiragana (original ruby is always kept)
     extras: bool = True
     min_sim: float = 0.25          # below this a pair is NOT replaced/embedded
@@ -256,6 +280,66 @@ def _add_class(el: etree._Element, cls: str) -> None:
         el.set("class", " ".join(cur))
 
 
+def _effective_display(opts: Options) -> str:
+    if opts.display in ("popup", "details"):
+        return opts.display
+    if opts.fold_translation:
+        return "details"
+    return "parallel"
+
+
+def _effective_label(opts: Options, disp: str) -> str:
+    lbl = (opts.fold_label or "").strip()
+    if lbl:
+        return lbl
+    return "译" if disp == "popup" else "译文"
+
+
+def _ensure_footnotes_section(root: etree._Element) -> etree._Element:
+    body = _body(root)
+    nsmap = None if root.nsmap.get("epub") == EPUB_NS else {"epub": EPUB_NS}
+    sec = body.find(f"{SECTION}[@class='bt-footnotes']")
+    if sec is None:
+        sec = etree.SubElement(body, SECTION, nsmap=nsmap)
+        sec.set("class", "bt-footnotes")
+        sec.set(EPUB_TYPE, "footnotes")
+    return sec
+
+
+def _move_to_popup_footnote(
+    root: etree._Element,
+    src_el: etree._Element,
+    trans_el: etree._Element,
+    note_num: int,
+    label: str = "译",
+) -> None:
+    """Attach an EPUB3 noteref link to src_el and move trans_el into <aside epub:type='footnote'> at chapter end."""
+    nsmap = None if root.nsmap.get("epub") == EPUB_NS else {"epub": EPUB_NS}
+    fn_id = f"bt-fn-{note_num}"
+    ref_id = f"bt-ref-{note_num}"
+
+    a = etree.SubElement(src_el, A_TAG, nsmap=nsmap)
+    a.set("class", "bt-note-ref")
+    a.set(EPUB_TYPE, "noteref")
+    a.set("role", "doc-noteref")
+    a.set("id", ref_id)
+    a.set("href", f"#{fn_id}")
+    a.text = label
+
+    parent = trans_el.getparent()
+    if parent is not None:
+        parent.remove(trans_el)
+    trans_el.tail = None
+
+    sec = _ensure_footnotes_section(root)
+    aside = etree.SubElement(sec, ASIDE, nsmap=nsmap)
+    aside.set("class", "bt-footnote")
+    aside.set(EPUB_TYPE, "footnote")
+    aside.set("role", "doc-footnote")
+    aside.set("id", fn_id)
+    aside.append(trans_el)
+
+
 def _wrap_in_fold(el: etree._Element, label: str = "译文") -> etree._Element:
     """Wrap a paragraph element inside a native HTML5 <details class='bt-fold'> collapsible block."""
     parent = el.getparent()
@@ -327,10 +411,14 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
     """Embed aligned paragraphs from Secondary EPUB into Base EPUB, preserving Base layout/images/extras."""
     base, sec = Epub.read(base_path), Epub.read(sec_path)
     result = Result()
+    eff_display = _effective_display(opts)
+    eff_label = _effective_label(opts, eff_display)
+    is_hidden_trans = eff_display in ("popup", "details")
     report: dict = {
         "mode": "embed",
         "order": opts.order,
-        "fold_translation": opts.fold_translation,
+        "display": eff_display,
+        "fold_translation": eff_display == "details",
         "chapters": [],
         "normalised_files": [],
         "extras": [],
@@ -418,6 +506,7 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
             q = pairs[k]
             return len(q.a) == 1 and len(q.b) == 1 and q.sim >= opts.anchor_sim
 
+        note_counter = 0
         for k, pr in enumerate(pairs):
             anchored = (
                 pr.a and pr.b and len(pr.a) == 1 and len(pr.b) == 1
@@ -441,7 +530,7 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
             # Build clean secondary element (preserving <ruby>/<rt>)
             sec_p = etree.Element(P)
             if opts.order == "secondary-first":
-                sec_p.set("class", "bt-src bt-src-primary" if opts.fold_translation else "bt-src")
+                sec_p.set("class", "bt-src bt-src-primary" if is_hidden_trans else "bt-src")
             else:
                 sec_p.set("class", "bt-trans")
             for idx_b, j in enumerate(pr.b):
@@ -456,15 +545,22 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
             if opts.order == "secondary-first":
                 parent.insert(pos, sec_p)
                 _add_class(anchor_el, "bt-trans")
-                if opts.fold_translation and anchor_el.tag == P:
-                    _wrap_in_fold(anchor_el, opts.fold_label)
+                if anchor_el.tag == P:
+                    if eff_display == "details":
+                        _wrap_in_fold(anchor_el, eff_label)
+                    elif eff_display == "popup":
+                        note_counter += 1
+                        _move_to_popup_footnote(base_docs[base_name], sec_p, anchor_el, note_counter, eff_label)
             else:
                 _add_class(anchor_el, "bt-src")
-                if opts.fold_translation:
+                if is_hidden_trans:
                     _add_class(anchor_el, "bt-src-primary")
                 parent.insert(pos + 1, sec_p)
-                if opts.fold_translation:
-                    _wrap_in_fold(sec_p, opts.fold_label)
+                if eff_display == "details":
+                    _wrap_in_fold(sec_p, eff_label)
+                elif eff_display == "popup":
+                    note_counter += 1
+                    _move_to_popup_footnote(base_docs[base_name], anchor_el, sec_p, note_counter, eff_label)
 
             modified_files.add(base_name)
             ch["embedded"] += 1
@@ -514,7 +610,9 @@ def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
                 dry_run: bool = False) -> Result:
     bi, zh = Epub.read(bi_path), Epub.read(zh_path)
     result = Result()
-    report: dict = {"mode": "swap", "fold_translation": opts.fold_translation, "chapters": [], "normalised_files": [], "extras": [], "romaji": {}}
+    eff_display = _effective_display(opts)
+    eff_label = _effective_label(opts, eff_display)
+    report: dict = {"mode": "swap", "display": eff_display, "fold_translation": eff_display == "details", "chapters": [], "normalised_files": [], "extras": [], "romaji": {}}
 
     # ---- 1. tolerant parse of every XHTML in the bilingual book -------------
     docs: dict[str, etree._Element] = {}
@@ -565,6 +663,7 @@ def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
         def trusted(k: int) -> bool:
             q = pairs[k]
             return len(q.a) == 1 and len(q.b) == 1 and q.sim >= opts.anchor_sim
+        note_counter = 0
         for k, pr in enumerate(pairs):
             anchored = (pr.a and pr.b and len(pr.a) == 1 and len(pr.b) == 1
                         and k > 0 and k + 1 < len(pairs) and trusted(k - 1) and trusted(k + 1))
@@ -584,10 +683,25 @@ def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
             first = bi_ps[pr.a[0]]
             original = _text(first)
             _set_text(first, new, original)
-            if opts.fold_translation:
+            if eff_display == "details":
                 _add_class(first, "bt-trans")
-                _wrap_in_fold(first, opts.fold_label)
+                _wrap_in_fold(first, eff_label)
                 modified_files.add(bi_name)
+            elif eff_display == "popup":
+                prev = first.getprevious()
+                if prev is not None and prev.tag == P and is_japanese_p(prev):
+                    # Remove faded inline opacity:0.4 on the Japanese source when translation is in popup
+                    st = prev.get("style") or ""
+                    if "opacity" in st.lower():
+                        new_st = re.sub(r"opacity\s*:\s*[^;]+;?", "", st, flags=re.I).strip()
+                        if new_st:
+                            prev.set("style", new_st)
+                        else:
+                            del prev.attrib["style"]
+                    _add_class(first, "bt-trans")
+                    note_counter += 1
+                    _move_to_popup_footnote(docs[bi_name], prev, first, note_counter, eff_label)
+                    modified_files.add(bi_name)
             for i in pr.a[1:]:  # split paragraph in the old translation: blank the extras
                 for c in list(bi_ps[i]):
                     bi_ps[i].remove(c)
@@ -603,7 +717,7 @@ def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
                  ch["replaced"], len(ch["review"]), len(ch["kept_original"]))
     report["summary"] = {"paragraphs_replaced": total_replaced, "flagged": total_flagged}
 
-    if opts.fold_translation and modified_files:
+    if eff_display in ("details", "popup") and modified_files:
         _inject_stylesheet(bi, docs, modified_files)
 
     # ---- 4. table-of-contents page: swap titles ----------------------------
