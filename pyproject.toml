@@ -1,0 +1,29 @@
+[project]
+name = "bilingual-epub-studio"
+version = "0.1.0"
+description = "Merge a bilingual (JA/ZH) EPUB with a better Chinese translation and add Hepburn romaji ruby to Japanese kanji."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "lxml>=5.0",
+    "fugashi>=1.3",
+    "unidic-lite>=1.0.8",
+    "opencc-python-reimplemented>=0.1.7",
+]
+
+[project.scripts]
+epub-merge = "bilingual_epub_studio.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bilingual_epub_studio"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

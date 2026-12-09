@@ -1,0 +1,62 @@
+# ---- Copyrighted / user material: NEVER commit ----
+local_samples/
+samples/
+input/
+output/
+out/
+work/
+tmp/
+temp/
+scratch/
+extracted/
+unzipped/
+*.epub
+*.kepub
+*.kepub.epub
+*.azw
+*.azw3
+*.mobi
+*.kfx
+*.pdf
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+*.gz
+*.bz2
+*.xz
+# unpacked EPUB trees
+META-INF/
+OEBPS/
+item/
+mimetype
+# alignment reports / names may contain book text
+*.report.json
+report*.json
+alignment*.json
+names.csv
+!names.example.csv
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ---- Editors / OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
