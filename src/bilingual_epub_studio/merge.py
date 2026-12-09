@@ -27,6 +27,7 @@ from .xmlfix import XHTML_NS, parse_xhtml, serialize_xhtml
 log = logging.getLogger("epub-merge")
 NS = "{" + XHTML_NS + "}"
 P, A_TAG, DIV, BODY, HEAD, LINK = NS + "p", NS + "a", NS + "div", NS + "body", NS + "head", NS + "link"
+DETAILS, SUMMARY = NS + "details", NS + "summary"
 HEADINGS = {NS + f"h{i}" for i in range(1, 7)}
 OPEN_BRACKETS = "「『（(【《“‘"
 _KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
@@ -38,10 +39,31 @@ p.bt-src, .bt-src {
   opacity: 0.4;
   margin-block-end: 0.2em;
 }
+p.bt-src.bt-src-primary, .bt-src.bt-src-primary {
+  opacity: 1;
+}
 p.bt-trans, .bt-trans {
   opacity: 1;
   margin-block-start: 0.15em;
   margin-block-end: 0.9em;
+}
+details.bt-fold {
+  display: block;
+  margin-block-start: 0.1em;
+  margin-block-end: 0.9em;
+}
+details.bt-fold > summary.bt-fold-summary {
+  font-size: 0.82em;
+  opacity: 0.55;
+  cursor: pointer;
+  text-indent: 0;
+  margin-block-end: 0.2em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+details.bt-fold > p.bt-trans {
+  margin-block-start: 0.2em;
+  margin-block-end: 0.25em;
 }
 """
 
@@ -52,6 +74,8 @@ class Options:
     lang_pair: str = "auto"        # auto | ja-zh | en-zh | en-fr | zh-zh | cross
     order: str = "secondary-first" # secondary-first (original above base) | base-first (base above secondary)
     extract_filter: str = "auto"   # auto | all | ja | zh | en | opacity | kobo | css:<pattern>
+    fold_translation: bool = False # wrap translation paragraphs in native <details><summary>...</summary></details>
+    fold_label: str = "译文"        # summary label for folded translation blocks
     ruby: str = "none"             # extra annotation: none | romaji | hiragana (original ruby is always kept)
     extras: bool = True
     min_sim: float = 0.25          # below this a pair is NOT replaced/embedded
@@ -232,6 +256,25 @@ def _add_class(el: etree._Element, cls: str) -> None:
         el.set("class", " ".join(cur))
 
 
+def _wrap_in_fold(el: etree._Element, label: str = "译文") -> etree._Element:
+    """Wrap a paragraph element inside a native HTML5 <details class='bt-fold'> collapsible block."""
+    parent = el.getparent()
+    if parent is None:
+        return el
+    idx = parent.index(el)
+    det = etree.Element(DETAILS)
+    det.set("class", "bt-fold")
+    summ = etree.SubElement(det, SUMMARY)
+    summ.set("class", "bt-fold-summary")
+    summ.text = label.strip() or "译文"
+    det.tail = el.tail
+    el.tail = None
+    parent.remove(el)
+    det.append(el)
+    parent.insert(idx, det)
+    return det
+
+
 def _inject_stylesheet(ep: Epub, docs: dict[str, etree._Element], modified_files: set[str]) -> None:
     if not modified_files:
         return
@@ -287,6 +330,7 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
     report: dict = {
         "mode": "embed",
         "order": opts.order,
+        "fold_translation": opts.fold_translation,
         "chapters": [],
         "normalised_files": [],
         "extras": [],
@@ -396,7 +440,10 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
 
             # Build clean secondary element (preserving <ruby>/<rt>)
             sec_p = etree.Element(P)
-            sec_p.set("class", "bt-src" if opts.order == "secondary-first" else "bt-trans")
+            if opts.order == "secondary-first":
+                sec_p.set("class", "bt-src bt-src-primary" if opts.fold_translation else "bt-src")
+            else:
+                sec_p.set("class", "bt-trans")
             for idx_b, j in enumerate(pr.b):
                 if idx_b > 0:
                     if len(sec_p) == 0:
@@ -409,9 +456,15 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
             if opts.order == "secondary-first":
                 parent.insert(pos, sec_p)
                 _add_class(anchor_el, "bt-trans")
+                if opts.fold_translation and anchor_el.tag == P:
+                    _wrap_in_fold(anchor_el, opts.fold_label)
             else:
                 _add_class(anchor_el, "bt-src")
+                if opts.fold_translation:
+                    _add_class(anchor_el, "bt-src-primary")
                 parent.insert(pos + 1, sec_p)
+                if opts.fold_translation:
+                    _wrap_in_fold(sec_p, opts.fold_label)
 
             modified_files.add(base_name)
             ch["embedded"] += 1
@@ -461,7 +514,7 @@ def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
                 dry_run: bool = False) -> Result:
     bi, zh = Epub.read(bi_path), Epub.read(zh_path)
     result = Result()
-    report: dict = {"mode": "swap", "chapters": [], "normalised_files": [], "extras": [], "romaji": {}}
+    report: dict = {"mode": "swap", "fold_translation": opts.fold_translation, "chapters": [], "normalised_files": [], "extras": [], "romaji": {}}
 
     # ---- 1. tolerant parse of every XHTML in the bilingual book -------------
     docs: dict[str, etree._Element] = {}
@@ -498,6 +551,7 @@ def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
 
     # ---- 3. paragraph alignment + replacement ------------------------------
     total_replaced = total_flagged = 0
+    modified_files: set[str] = set()
     for ai, bj, csim in matches:
         bi_name, bi_ps = bi_chs[ai]
         zh_name, zh_items = zh_chs[bj]
@@ -530,6 +584,10 @@ def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
             first = bi_ps[pr.a[0]]
             original = _text(first)
             _set_text(first, new, original)
+            if opts.fold_translation:
+                _add_class(first, "bt-trans")
+                _wrap_in_fold(first, opts.fold_label)
+                modified_files.add(bi_name)
             for i in pr.a[1:]:  # split paragraph in the old translation: blank the extras
                 for c in list(bi_ps[i]):
                     bi_ps[i].remove(c)
@@ -544,6 +602,9 @@ def _merge_swap(bi_path: str, zh_path: str, out_path: str | None, opts: Options,
         log.info("%s <- %s  sim=%.2f replaced=%d review=%d kept=%d", bi_name, zh_name, csim,
                  ch["replaced"], len(ch["review"]), len(ch["kept_original"]))
     report["summary"] = {"paragraphs_replaced": total_replaced, "flagged": total_flagged}
+
+    if opts.fold_translation and modified_files:
+        _inject_stylesheet(bi, docs, modified_files)
 
     # ---- 4. table-of-contents page: swap titles ----------------------------
     all_headings = [(t, Grams(t)) for _, root in zh_docs.items() for t, _ in

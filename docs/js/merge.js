@@ -41,10 +41,31 @@ p.bt-src, .bt-src {
   opacity: 0.4;
   margin-block-end: 0.2em;
 }
+p.bt-src.bt-src-primary, .bt-src.bt-src-primary {
+  opacity: 1;
+}
 p.bt-trans, .bt-trans {
   opacity: 1;
   margin-block-start: 0.15em;
   margin-block-end: 0.9em;
+}
+details.bt-fold {
+  display: block;
+  margin-block-start: 0.1em;
+  margin-block-end: 0.9em;
+}
+details.bt-fold > summary.bt-fold-summary {
+  font-size: 0.82em;
+  opacity: 0.55;
+  cursor: pointer;
+  text-indent: 0;
+  margin-block-end: 0.2em;
+  user-select: none;
+  -webkit-user-select: none;
+}
+details.bt-fold > p.bt-trans {
+  margin-block-start: 0.2em;
+  margin-block-end: 0.25em;
 }
 `;
 
@@ -185,6 +206,20 @@ function addClass(el, cls) {
     cur.push(cls);
     el.setAttribute('class', cur.join(' '));
   }
+}
+
+function wrapInFold(el, doc, label = '译文') {
+  const parent = el.parentNode;
+  if (!parent) return el;
+  const det = doc.createElementNS(XHTML_NS, 'details');
+  det.setAttribute('class', 'bt-fold');
+  const summ = doc.createElementNS(XHTML_NS, 'summary');
+  summ.setAttribute('class', 'bt-fold-summary');
+  summ.textContent = (label || '').trim() || '译文';
+  parent.replaceChild(det, el);
+  det.appendChild(summ);
+  det.appendChild(el);
+  return det;
 }
 
 function setTextPreservingIndent(p, newText, originalText, doc) {
@@ -340,6 +375,8 @@ export async function analyzeMerge(baseBuf, secBuf, opts = {}, onProgress = () =
     order: 'secondary-first', // 'secondary-first' | 'base-first'
     srcRole: 'secondary',     // which side is the Original language (gets opacity: 0.4 .bt-src)
     extractFilter: 'auto',    // 'auto' | 'all' | 'ja' | 'zh' | 'en' | 'opacity' | 'kobo' | 'css:...'
+    foldTranslation: false,   // wrap translation paragraphs in native <details><summary>...</summary></details>
+    foldLabel: '译文',
     extras: true,
     minSim: 0.25,
     lowSim: 0.45,
@@ -530,6 +567,7 @@ export async function buildFromSession(session, onProgress = () => {}) {
   const report = {
     mode: cfg.mode,
     order: cfg.order,
+    fold_translation: !!cfg.foldTranslation,
     extract_filter: session.extractFilter,
     lang_pair_resolved: session.resolvedPair,
     chapters: [],
@@ -592,7 +630,7 @@ export async function buildFromSession(session, onProgress = () => {}) {
         if (!parent) continue;
 
         const secP = baseDoc.createElementNS(XHTML_NS, 'p');
-        secP.setAttribute('class', secIsSrc ? 'bt-src' : 'bt-trans');
+        secP.setAttribute('class', secIsSrc ? (cfg.foldTranslation ? 'bt-src bt-src-primary' : 'bt-src') : 'bt-trans');
         d.b.forEach((j, idxB) => {
           const sItem = secItems[j];
           if (!sItem) return;
@@ -601,10 +639,20 @@ export async function buildFromSession(session, onProgress = () => {}) {
         });
 
         addClass(anchorEl, secIsSrc ? 'bt-trans' : 'bt-src');
+        if (!secIsSrc && cfg.foldTranslation) addClass(anchorEl, 'bt-src-primary');
         if (cfg.order === 'secondary-first') {
           parent.insertBefore(secP, anchorEl);
         } else {
           parent.insertBefore(secP, anchorEl.nextSibling);
+        }
+        if (cfg.foldTranslation) {
+          if (secIsSrc) {
+            if ((anchorEl.localName || '').toLowerCase() === 'p') {
+              wrapInFold(anchorEl, baseDoc, cfg.foldLabel);
+            }
+          } else {
+            wrapInFold(secP, baseDoc, cfg.foldLabel);
+          }
         }
 
         modifiedFiles.add(plan.baseFile);
@@ -654,6 +702,11 @@ export async function buildFromSession(session, onProgress = () => {}) {
         if (!first) continue;
         const newText = d.b.map((j) => zhItems[j]?.text || '').join('');
         setTextPreservingIndent(first, newText, first.textContent || '', baseDoc);
+        if (cfg.foldTranslation) {
+          addClass(first, 'bt-trans');
+          wrapInFold(first, baseDoc, cfg.foldLabel);
+          modifiedFiles.add(plan.baseFile);
+        }
         for (const i of d.a.slice(1)) {
           const extraP = biPs[i];
           if (extraP) while (extraP.firstChild) extraP.removeChild(extraP.firstChild);
@@ -682,9 +735,13 @@ export async function buildFromSession(session, onProgress = () => {}) {
   };
 
   if (cfg.mode === 'embed') {
-    onProgress(80, '正在注入双语样式（opacity: 0.4 原文配色）…');
+    onProgress(80, cfg.foldTranslation ? '正在注入双语与折叠样式…' : '正在注入双语样式（opacity: 0.4 原文配色）…');
     injectStylesheet(base, baseDocs, modifiedFiles);
   } else {
+    if (cfg.foldTranslation && modifiedFiles.size) {
+      onProgress(80, '正在注入译文折叠样式…');
+      injectStylesheet(base, baseDocs, modifiedFiles);
+    }
     // TOC title swap + extras append in swap mode
     const allHeadings = [];
     for (const doc of secDocs.values()) {

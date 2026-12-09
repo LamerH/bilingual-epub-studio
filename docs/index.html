@@ -103,6 +103,18 @@
           </select>
         </div>
 
+        <div class="field" id="field-fold">
+          <label>译文折叠（&lt;details&gt; 学习模式）</label>
+          <label class="radio-opt">
+            <input type="checkbox" id="opt-fold" />
+            <span>将目标译文折叠到原生 <code>&lt;details&gt;</code> 标签中（点击展开查看）</span>
+          </label>
+          <div class="fold-label-row hidden" id="fold-label-row">
+            <input type="text" id="opt-fold-label" value="译文" maxlength="20" placeholder="折叠按钮文字，如：译文 / Translation" />
+          </div>
+          <small>采用标准 HTML5 &lt;details&gt;，无需 JS，支持随时切换后重新导出（不丢失人工校对）。</small>
+        </div>
+
         <div class="field hidden" id="field-extras">
           <label>特典处理（换芯模式）</label>
           <label class="radio-opt">
@@ -113,7 +125,7 @@
       </div>
 
       <div class="preview-box" id="style-preview">
-        <div class="preview-label">双语视觉效果预览（原文 <code>opacity: 0.4</code> 柔和淡色，译文正常高对比度）</div>
+        <div class="preview-label" id="preview-label">双语视觉效果预览（原文 <code>opacity: 0.4</code> 柔和淡色，译文正常高对比度）</div>
         <div id="preview-lines">
           <p class="preview-src">別に、<ruby>仙台<rt>せんだい</rt></ruby>さんでなければならないという理由はない。</p>
           <p class="preview-trans">其实也没有非要仙台同学不可的理由。</p>

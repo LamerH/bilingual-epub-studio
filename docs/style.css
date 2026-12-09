@@ -269,10 +269,37 @@ header h1 {
   opacity: 0.4;
 }
 
+.preview-src.primary {
+  opacity: 1;
+}
+
 .preview-trans {
   margin: 0;
   font-size: 0.95rem;
   opacity: 1;
+}
+
+.fold-label-row {
+  margin-top: 6px;
+}
+
+details.preview-fold {
+  display: block;
+  margin-top: 4px;
+}
+
+details.preview-fold > summary {
+  font-size: 0.82rem;
+  opacity: 0.6;
+  cursor: pointer;
+  user-select: none;
+  margin-bottom: 4px;
+}
+
+details.preview-fold > p.preview-trans {
+  margin-top: 4px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
 }
 
 .advanced {

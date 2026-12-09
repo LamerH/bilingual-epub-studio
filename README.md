@@ -8,6 +8,7 @@ A zero-server **Web App** (GitHub Pages ready, 100% client-side) + **Python CLI*
 - **Bilingual Core Swap (`swap` mode)**: Keep the original language and illustrations of an existing bilingual EPUB, replace its translation with a better one, and append extra chapters.
 - **Smart Noise Filtering**: When extracting source text from an existing bilingual EPUB (such as Kobo/plugin-generated books with `koboSpan` or `opacity:0.4`), automatically filters out the old translation while preserving original `<ruby>` / `<rt>` furigana.
 - **Original-First Order & Dual-Tone Visual Hierarchy**: Places the original language above the translation by default (configurable), styling original paragraphs with `opacity: 0.4` (matching the soft muted tone of the bilingual base book) and translation paragraphs at full contrast.
+- **Collapsible `<details>` Translation Fold (Study Mode)**: Optionally wraps target translation paragraphs inside native HTML5 `<details><summary>译文</summary><p>...</p></details>` blocks (zero JS, customizable summary label) so learners can read the original text first and expand translations on demand.
 - **Visual Review Workbench (Web App)**: Side-by-side chapter-grouped review panel for all flagged low-similarity / non-1:1 pairs — confirm, re-select from neighboring paragraphs (`±6`), or skip before exporting the final EPUB.
 - **Strict XHTML Repair & Validation**: Repairs malformed tags (such as stray `</br>`, unclosed `<br>`, HTML entities) and runs strict XML validation on every output file.
 
@@ -30,6 +31,9 @@ uv sync
 # 1. Flexible Base Embed mode (e.g. Good ZH as Base, JA extracted from bilingual/monolingual source)
 uv run epub-merge merge good_zh.epub source_ja.epub -o bilingual.epub --mode embed --report report.json
 
+# 1b. Embed mode with collapsible <details> translations for language study
+uv run epub-merge merge good_zh.epub source_ja.epub -o bilingual_fold.epub --mode embed --fold-translation --fold-label "译文"
+
 # 2. Bilingual Swap mode (replace old ZH in a bilingual EPUB and append extras)
 uv run epub-merge merge bilingual.epub good_zh.epub -o merged.epub --mode swap --report report.json
 
@@ -42,6 +46,7 @@ Key options:
 - `--lang-pair auto|ja-zh|en-zh|en-fr|zh-zh|cross` (default `auto`)
 - `--order secondary-first|base-first` (default `secondary-first`, original above base)
 - `--extract-filter auto|all|ja|zh|en|opacity|kobo|css:<pattern>` (default `auto`)
+- `--fold-translation` (wrap translation paragraphs inside native `<details><summary>`) and `--fold-label` (default `译文`)
 - `--ruby none|romaji|hiragana` (default `none`; original `<ruby>` is always preserved)
 - `--names names.csv`, `--no-extras`, `--min-sim`, `--dry-run`
 

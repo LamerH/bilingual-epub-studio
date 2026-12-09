@@ -33,6 +33,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="paragraph order in embed mode: secondary-first (original above base, default) or base-first")
     m.add_argument("--extract-filter", default="auto",
                    help="filter secondary EPUB paragraphs: auto|all|ja|zh|en|opacity|kobo|css:<pattern> (default auto)")
+    m.add_argument("--fold-translation", action="store_true",
+                   help="wrap translation paragraphs inside collapsible <details><summary> blocks")
+    m.add_argument("--fold-label", default="译文",
+                   help="summary label for folded translation blocks (default: 译文)")
     m.add_argument("--report", help="write alignment report JSON here")
     m.add_argument("--names", help="names.csv: surface,romaji overrides")
     m.add_argument("--ruby", choices=["none", "romaji", "hiragana"], default="none",
@@ -66,6 +70,8 @@ def main(argv: list[str] | None = None) -> int:
             lang_pair=args.lang_pair,
             order=args.order,
             extract_filter=args.extract_filter,
+            fold_translation=args.fold_translation,
+            fold_label=args.fold_label,
             ruby=args.ruby,
             extras=not args.no_extras,
             min_sim=args.min_sim,
@@ -77,7 +83,8 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.report).write_text(json.dumps(res.report, ensure_ascii=False, indent=2), encoding="utf-8")
     s = res.report.get("summary", {})
     action = "embedded" if args.mode == "embed" else "replaced"
-    print(f"[{args.mode}] {action} {s.get('paragraphs_replaced', 0)} paragraphs, {s.get('flagged', 0)} flagged; "
+    fold_tag = "+fold" if args.fold_translation else ""
+    print(f"[{args.mode}{fold_tag}] {action} {s.get('paragraphs_replaced', 0)} paragraphs, {s.get('flagged', 0)} flagged; "
           f"extra ruby ({args.ruby}): {res.report.get('romaji', {}).get('ruby_added', 0)}; "
           f"extras: {len(res.report.get('extras', []))}")
     for f in res.report.get("normalised_files", []):
