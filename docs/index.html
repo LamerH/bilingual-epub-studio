@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bilingual EPUB Studio — 纯本地通用双语电子书合成与校对工具</title>
+  <title>Bilingual EPUB Studio — 通用双语电子书合成与校对工具</title>
   <link rel="stylesheet" href="style.css" />
 </head>
+
 <body>
   <div class="wrap">
     <header>
@@ -13,7 +15,7 @@
         <h1>Bilingual EPUB Studio</h1>
         <p class="subtitle">通用多语言双语 EPUB 合成、双语书换芯 &amp; 待复查段落可视化校对工具</p>
       </div>
-      <div class="privacy-badge">🔒 100% 浏览器本地处理 · 文件不上传</div>
+      <div class="privacy-badge">本地处理 · 文件不上传</div>
     </header>
 
     <div class="tabs" role="tablist">
@@ -23,7 +25,7 @@
       </button>
       <button type="button" class="tab-btn" id="tab-swap" data-mode="swap">
         <strong>2. 双语书换芯（Swap）</strong>
-        <span>以旧双语书为底本，保留原日文与插图，替换成好译文并追加末尾特典</span>
+        <span>以旧双语书为底本，保留原日文与插图，替换成所选译文并追加末尾特典</span>
       </button>
     </div>
 
@@ -67,7 +69,7 @@
           <div class="radio-group">
             <label class="radio-opt">
               <input type="radio" name="orderChoice" value="source-first" checked />
-              <span><strong>原文在上、译文在下</strong>（默认，防剧透）</span>
+              <span><strong>原文在上、译文在下</strong>（默认）</span>
             </label>
             <label class="radio-opt">
               <input type="radio" name="orderChoice" value="base-first" />
@@ -134,7 +136,9 @@
         <span id="ready-hint" class="dz-meta">请先选择两本 EPUB 文件</span>
       </div>
       <div class="progress-wrap" id="progress-wrap">
-        <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+        <div class="progress-bar">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
         <div class="progress-text" id="progress-text">准备中…</div>
       </div>
     </section>
@@ -153,10 +157,22 @@
       </div>
 
       <div class="stats-grid">
-        <div class="stat"><div class="num" id="st-applied">0</div><div class="lbl" id="st-applied-lbl">将写入段落</div></div>
-        <div class="stat"><div class="num" id="st-chapters">0</div><div class="lbl">匹配章节</div></div>
-        <div class="stat"><div class="num warn" id="st-flagged">0</div><div class="lbl">待复查段落</div></div>
-        <div class="stat"><div class="num ok" id="st-resolved">0 / 0</div><div class="lbl">已人工校对</div></div>
+        <div class="stat">
+          <div class="num" id="st-applied">0</div>
+          <div class="lbl" id="st-applied-lbl">将写入段落</div>
+        </div>
+        <div class="stat">
+          <div class="num" id="st-chapters">0</div>
+          <div class="lbl">匹配章节</div>
+        </div>
+        <div class="stat">
+          <div class="num warn" id="st-flagged">0</div>
+          <div class="lbl">待复查段落</div>
+        </div>
+        <div class="stat">
+          <div class="num ok" id="st-resolved">0 / 0</div>
+          <div class="lbl">已人工校对</div>
+        </div>
       </div>
 
       <div class="rv-filters" id="rv-filters" style="margin-bottom: 12px;">
@@ -194,4 +210,5 @@
 
   <script type="module" src="js/app.js"></script>
 </body>
+
 </html>
