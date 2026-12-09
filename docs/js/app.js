@@ -201,7 +201,7 @@ function renderSingleItemHtml(plan, d, planIdx, decIdx) {
   ].join('');
 
   const leftTitle = state.session.cfg.mode === 'swap' ? `旧双语母版段落 (${baseIdxLabel})` : `母版段落 (${baseIdxLabel})`;
-  const rightTitle = state.session.cfg.mode === 'swap' ? `好译文对照段落 (${secIdxLabel})` : `提取的对照段落 (${secIdxLabel})`;
+  const rightTitle = state.session.cfg.mode === 'swap' ? `目标译文对照段落 (${secIdxLabel})` : `提取的对照段落 (${secIdxLabel})`;
 
   return `
     <div class="rv-item ${stCls}" data-plan="${planIdx}" data-dec="${decIdx}">
