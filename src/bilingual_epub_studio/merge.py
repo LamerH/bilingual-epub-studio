@@ -72,15 +72,17 @@ details.bt-fold > p.bt-trans {
   margin-block-end: 0.25em;
 }
 a.bt-note-ref {
+  display: inline-block;
   font-size: 0.72em;
-  vertical-align: super;
-  margin-inline-start: 0.25em;
-  padding: 0.05em 0.3em;
+  vertical-align: 0.02em;
+  text-indent: 0;
+  margin-inline-start: 0.3em;
+  padding: 0.06em 0.28em;
   border: 1px solid currentColor;
   border-radius: 3px;
   opacity: 0.65;
   text-decoration: none;
-  line-height: 1;
+  line-height: 1.05;
 }
 section.bt-footnotes {
   margin-block-start: 2em;

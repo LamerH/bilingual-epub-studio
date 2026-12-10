@@ -305,8 +305,8 @@ details.preview-fold > p.preview-trans {
 .preview-noteref {
   display: inline-block;
   font-size: 0.72rem;
-  vertical-align: super;
-  margin-left: 4px;
+  vertical-align: 0.02em;
+  margin-left: 5px;
   padding: 1px 5px;
   border: 1px solid var(--accent);
   color: var(--accent);
