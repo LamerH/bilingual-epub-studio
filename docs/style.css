@@ -494,6 +494,7 @@ details.preview-fold > p.preview-trans {
   padding: 12px;
   background: var(--surface);
   transition: border-color 0.15s;
+  overflow: hidden;
 }
 
 .rv-item.st-confirmed { border-color: var(--ok); }
@@ -524,12 +525,13 @@ details.preview-fold > p.preview-trans {
 
 .rv-cols {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
   margin-bottom: 10px;
 }
 
 .rv-col {
+  min-width: 0;
   background: var(--surface-alt);
   border-radius: 8px;
   padding: 10px 12px;
@@ -546,11 +548,17 @@ details.preview-fold > p.preview-trans {
 .rv-text {
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .rv-text.muted-strike {
   color: var(--muted);
   text-decoration: line-through;
+}
+
+.rv-text.muted-empty {
+  color: var(--muted);
+  font-size: 0.83rem;
 }
 
 .rv-seg-list {
@@ -560,6 +568,7 @@ details.preview-fold > p.preview-trans {
 }
 
 .rv-seg {
+  min-width: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -592,6 +601,7 @@ details.preview-fold > p.preview-trans {
 }
 
 .rv-ghost {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -608,10 +618,13 @@ details.preview-fold > p.preview-trans {
 .rv-ghost-bottom { margin-top: 6px; }
 
 .rv-ghost-text {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
   opacity: 0.85;
 }
 
@@ -657,7 +670,8 @@ details.preview-fold > p.preview-trans {
 .rv-btn.btn-skip.active { background: var(--muted); color: #fff; border-color: var(--muted); }
 
 .rv-select {
-  flex: 1 1 260px;
+  flex: 1 1 240px;
+  min-width: 0;
   max-width: 100%;
   padding: 6px 9px;
   border: 1px solid var(--border);

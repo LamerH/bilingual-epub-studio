@@ -213,7 +213,7 @@ function renderRightColBody(plan, d, isSkipped) {
   if (isSkipped || !d.b.length) {
     const mainText = d.b.length
       ? `<div class="rv-text muted-strike">${escapeHtml(d.b.map((j) => plan.bTexts[j] || '').join('\n'))}</div>`
-      : '<div class="rv-text muted-strike">（当前无对照段落，可点下方选用或通过下拉框选择）</div>';
+      : '<div class="rv-text muted-empty">（当前无对照段落，可点下方选用或通过下拉框选择）</div>';
     const approx = d.approxB;
     const ghostHint = (approx >= 0 && approx < plan.bTexts.length)
       ? `<div class="rv-ghost rv-ghost-bottom">
