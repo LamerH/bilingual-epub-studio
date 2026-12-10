@@ -34,7 +34,8 @@ const HEADINGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const INLINE_KEEP = new Set(['ruby', 'rt', 'rp', 'rb', 'rtc', 'em', 'strong', 'i', 'b', 'sup', 'sub', 'br']);
 const OPEN_BRACKETS = new Set(['「', '『', '（', '(', '【', '《', '“', '‘']);
 const RE_KANA = /[\u3040-\u309f\u30a0-\u30ff]/;
-const DEFAULT_DROP_RE = /录入|轻之国度|图源|转自|百合会|LKID|扫图|仅供个人学习|禁作商业|更多小说与漫画/;
+const DEFAULT_DROP_RE = /录入|轻之国度|图源|转自|百合会|LKID|扫图|仅供个人学习|禁作商业|更多小说与漫画|轻小说文库|wenku8/;
+const SKIP_FILE_RE = /(^|\/)(toc|nav|copyright|colophon|cover|titlepage|newsletter|caution|bookwalker)[^/]*\.x?html?$/i;
 const enc = new TextEncoder();
 
 export const BILINGUAL_CSS = `/* Bilingual EPUB Studio */
@@ -262,7 +263,8 @@ function ensureFootnotesSection(doc) {
   return sec;
 }
 
-function moveToPopupFootnote(doc, srcEl, transEl, noteNum, label = '译') {
+function moveToPopupFootnote(doc, srcEl, transElsOrEl, noteNum, label = '译') {
+  const els = Array.isArray(transElsOrEl) ? transElsOrEl : [transElsOrEl];
   ensureEpubNamespace(doc);
   const fnId = `bt-fn-${noteNum}`;
   const refId = `bt-ref-${noteNum}`;
@@ -276,30 +278,78 @@ function moveToPopupFootnote(doc, srcEl, transEl, noteNum, label = '译') {
   a.textContent = label;
   srcEl.appendChild(a);
 
-  if (transEl.parentNode) transEl.parentNode.removeChild(transEl);
-
   const sec = ensureFootnotesSection(doc);
   const aside = doc.createElementNS(XHTML_NS, 'aside');
   aside.setAttribute('class', 'bt-footnote');
   aside.setAttributeNS(EPUB_NS, 'epub:type', 'footnote');
   aside.setAttribute('role', 'doc-footnote');
   aside.setAttribute('id', fnId);
-  aside.appendChild(transEl);
+  for (const el of els) {
+    if (el.parentNode) el.parentNode.removeChild(el);
+    aside.appendChild(el);
+  }
   sec.appendChild(aside);
 }
 
-function wrapInFold(el, doc, label = '译文') {
-  const parent = el.parentNode;
-  if (!parent) return el;
+function wrapInFold(elsOrEl, doc, label = '译文') {
+  const els = Array.isArray(elsOrEl) ? elsOrEl : [elsOrEl];
+  const first = els[0];
+  const parent = first?.parentNode;
+  if (!parent) return first;
   const det = doc.createElementNS(XHTML_NS, 'details');
   det.setAttribute('class', 'bt-fold');
   const summ = doc.createElementNS(XHTML_NS, 'summary');
   summ.setAttribute('class', 'bt-fold-summary');
   summ.textContent = (label || '').trim() || '译文';
-  parent.replaceChild(det, el);
+  parent.replaceChild(det, first);
   det.appendChild(summ);
-  det.appendChild(el);
+  det.appendChild(first);
+  for (let i = 1; i < els.length; i++) {
+    const el = els[i];
+    if (el.parentNode) el.parentNode.removeChild(el);
+    det.appendChild(el);
+  }
   return det;
+}
+
+function groupLogicalChapters(ep, docs, spine, filt, minParas, countPOnly = true) {
+  const starts = ep.tocStarts();
+  const useToc = starts.size >= 3;
+  const groups = [];
+  let curFiles = [];
+  let curItems = [];
+
+  const flush = () => {
+    if (curItems.length) {
+      groups.push({ files: curFiles, items: curItems });
+      curFiles = [];
+      curItems = [];
+    }
+  };
+
+  for (const n of spine) {
+    const doc = docs.get(n);
+    if (!doc) continue;
+    if (SKIP_FILE_RE.test(n) || isToc(doc)) {
+      flush();
+      continue;
+    }
+    const items = extractItems(doc, filt);
+    if (!items.length) continue; // pure illustration page: keep logical chapter open
+    if ((!useToc || starts.has(n)) && curItems.length) flush();
+    curFiles.push(n);
+    for (const it of items) curItems.push({ ...it, file: n });
+  }
+  flush();
+
+  return groups
+    .filter((g) => (countPOnly ? g.items.filter((i) => !i.isHeading).length : g.items.length) >= minParas)
+    .map((g) => ({
+      file: g.files[0],
+      files: g.files,
+      texts: g.items.map((i) => i.text),
+      headings: new Set(),
+    }));
 }
 
 function setTextPreservingIndent(p, newText, originalText, doc) {
@@ -350,24 +400,19 @@ function injectStylesheet(epub, docs, modifiedFiles) {
 export async function inspectEpub(arrayBuffer) {
   const ep = await Epub.read(arrayBuffer);
   const spine = ep.spinePaths().filter((n) => ep.files.has(n) && /\.(xhtml|html|htm)$/i.test(n));
-  const chapters = [];
-  for (const n of spine) {
-    const { doc } = parseXhtml(ep.files.get(n));
-    if (isToc(doc)) continue;
-    const items = extractItems(doc, 'all');
-    const pCount = items.filter((i) => !i.isHeading).length;
-    if (pCount >= 5) {
-      chapters.push({
-        file: n,
-        paragraphs: pCount,
-        preview: (items[0]?.text || '').slice(0, 60),
-      });
-    }
-  }
+  const docs = new Map();
+  for (const n of spine) docs.set(n, parseXhtml(ep.files.get(n)).doc);
+  const grouped = groupLogicalChapters(ep, docs, spine, 'all', 5, true);
+  const chapters = grouped.map((g) => ({
+    file: g.file,
+    files: g.files,
+    paragraphs: g.texts.length,
+    preview: (g.texts[0] || '').slice(0, 60),
+  }));
   return { spineCount: spine.length, chapters };
 }
 
-function buildDecisions(pairs, aTexts, bTexts, cfg, chIdx) {
+function buildDecisions(pairs, aTexts, bTexts, cfg, chIdx, resolvedPair = 'same-cjk') {
   const trusted = (k) => {
     const q = pairs[k];
     return q.a.length === 1 && q.b.length === 1 && q.sim >= cfg.anchorSim;
@@ -427,7 +472,9 @@ function buildDecisions(pairs, aTexts, bTexts, cfg, chIdx) {
       continue;
     }
 
-    const isFlagged = pr.sim < cfg.lowSim || pr.a.length !== pr.b.length;
+    // In cross-lingual modes (e.g. EN-ZH), 2:1 / 3:1 merges are common; only flag low-confidence merges
+    const mergeThresh = resolvedPair === 'cross' ? 0.55 : 1.01;
+    const isFlagged = pr.sim < (pr.a.length !== pr.b.length ? mergeThresh : cfg.lowSim);
     decisions.push({
       id: `c${chIdx}-d${k}`,
       a: [...pr.a],
@@ -503,7 +550,7 @@ export async function analyzeMerge(baseBuf, secBuf, opts = {}, onProgress = () =
         (el.localName || '').toLowerCase() === 'p' && !isKoboJapaneseP(el) && cleanText(el.textContent)
       );
       if (ps.length >= cfg.minChapterParagraphs) {
-        baseChs.push({ file: n, texts: ps.map((p) => cleanText(p.textContent)), headings: new Set() });
+        baseChs.push({ file: n, files: [n], texts: ps.map((p) => cleanText(p.textContent)), headings: new Set() });
       }
     }
     for (const n of secSpine) {
@@ -512,6 +559,7 @@ export async function analyzeMerge(baseBuf, secBuf, opts = {}, onProgress = () =
       if (items.filter((i) => !i.isHeading).length >= cfg.minChapterParagraphs) {
         secChs.push({
           file: n,
+          files: [n],
           texts: items.map((i) => i.text),
           headings: new Set(items.map((it, idx) => (it.isHeading ? idx : -1)).filter((x) => x >= 0)),
         });
@@ -520,26 +568,12 @@ export async function analyzeMerge(baseBuf, secBuf, opts = {}, onProgress = () =
     effFilter = 'all';
     resolvedPair = 'same-cjk';
   } else {
-    for (const n of baseSpine) {
-      const doc = baseDocs.get(n);
-      if (isToc(doc)) continue;
-      const items = extractItems(doc, 'all');
-      if (items.filter((i) => !i.isHeading).length >= cfg.minChapterParagraphs) {
-        baseChs.push({ file: n, texts: items.map((i) => i.text), headings: new Set() });
-      }
-    }
+    baseChs.push(...groupLogicalChapters(base, baseDocs, baseSpine, 'all', cfg.minChapterParagraphs, true));
     const baseSample = baseChs.slice(0, 3).flatMap((c) => c.texts.slice(0, 40));
     const baseScript = detectScript(baseSample);
     if (effFilter === 'auto') effFilter = detectBookFilter(secDocs, secSpine, baseScript);
 
-    for (const n of secSpine) {
-      const doc = secDocs.get(n);
-      if (isToc(doc)) continue;
-      const items = extractItems(doc, effFilter);
-      if (items.length >= cfg.minChapterParagraphs) {
-        secChs.push({ file: n, texts: items.map((i) => i.text), headings: new Set() });
-      }
-    }
+    secChs.push(...groupLogicalChapters(sec, secDocs, secSpine, effFilter, cfg.minChapterParagraphs, false));
     const secSample = secChs.slice(0, 3).flatMap((c) => c.texts.slice(0, 40));
     resolvedPair = resolvePairMode(baseSample, secSample, cfg.langPair);
   }
@@ -570,10 +604,12 @@ export async function analyzeMerge(baseBuf, secBuf, opts = {}, onProgress = () =
       bNomerge: cfg.mode === 'swap' ? sCh.headings : new Set(),
       anchors,
     });
-    const decisions = buildDecisions(pairs, bCh.texts, sCh.texts, cfg, mIdx);
+    const decisions = buildDecisions(pairs, bCh.texts, sCh.texts, cfg, mIdx, resolvedPair);
     chapterPlans.push({
       baseFile: bCh.file,
+      baseFiles: bCh.files || [bCh.file],
       secFile: sCh.file,
+      secFiles: sCh.files || [sCh.file],
       chapterSimilarity: Number(csim.toFixed(3)),
       aTexts: bCh.texts,
       bTexts: sCh.texts,
@@ -671,6 +707,7 @@ export async function buildFromSession(session, onProgress = () => {}) {
 
   let totalApplied = 0, totalFlagged = 0;
   const modifiedFiles = new Set();
+  const noteCounters = new Map();
 
   for (let pIdx = 0; pIdx < session.chapterPlans.length; pIdx++) {
     const plan = session.chapterPlans[pIdx];
@@ -678,17 +715,25 @@ export async function buildFromSession(session, onProgress = () => {}) {
     onProgress(pct, `正在写入章节 ${pIdx + 1}/${session.chapterPlans.length}: ${posixBasename(plan.baseFile)}`);
     await tick();
 
-    const baseDoc = baseDocs.get(plan.baseFile);
-    const secDoc = secDocs.get(plan.secFile);
-    if (!baseDoc || !secDoc) continue;
-
     if (cfg.mode === 'embed') {
-      const baseItems = extractItems(baseDoc, 'all');
-      const secItems = extractItems(secDoc, session.extractFilter);
+      const baseFiles = plan.baseFiles || [plan.baseFile];
+      const secFiles = plan.secFiles || [plan.secFile];
+      const baseItems = [];
+      for (const f of baseFiles) {
+        const d = baseDocs.get(f);
+        if (d) for (const it of extractItems(d, 'all')) baseItems.push({ ...it, file: f });
+      }
+      const secItems = [];
+      for (const f of secFiles) {
+        const d = secDocs.get(f);
+        if (d) for (const it of extractItems(d, session.extractFilter)) secItems.push({ ...it, file: f });
+      }
 
       const chRep = {
         base_file: plan.baseFile,
+        base_files: baseFiles,
         secondary_file: plan.secFile,
+        secondary_files: secFiles,
         chapter_similarity: plan.chapterSimilarity,
         base_paragraphs: baseItems.length,
         secondary_paragraphs: secItems.length,
@@ -698,7 +743,6 @@ export async function buildFromSession(session, onProgress = () => {}) {
       };
 
       const secIsSrc = cfg.srcRole === 'secondary';
-      let noteCounter = 0;
 
       for (const d of plan.decisions) {
         if (d.action !== 'apply' || !d.b.length) {
@@ -712,48 +756,63 @@ export async function buildFromSession(session, onProgress = () => {}) {
         }
         const anchorItem = baseItems[d.a[0]];
         if (!anchorItem) continue;
+        const anchorFile = anchorItem.file;
+        const anchorDoc = baseDocs.get(anchorFile);
         const anchorEl = anchorItem.el;
         const parent = anchorEl.parentNode;
-        if (!parent) continue;
+        if (!parent || !anchorDoc) continue;
 
-        const secP = baseDoc.createElementNS(XHTML_NS, 'p');
+        const secP = anchorDoc.createElementNS(XHTML_NS, 'p');
         secP.setAttribute('class', secIsSrc ? (isHiddenTrans ? 'bt-src bt-src-primary' : 'bt-src') : 'bt-trans');
         d.b.forEach((j, idxB) => {
           const sItem = secItems[j];
           if (!sItem) return;
-          if (idxB > 0) secP.appendChild(baseDoc.createTextNode(' '));
-          appendCleanInline(sItem.el, secP, baseDoc);
+          if (idxB > 0) secP.appendChild(anchorDoc.createTextNode(' '));
+          appendCleanInline(sItem.el, secP, anchorDoc);
         });
 
-        addClass(anchorEl, secIsSrc ? 'bt-trans' : 'bt-src');
-        if (!secIsSrc && isHiddenTrans) addClass(anchorEl, 'bt-src-primary');
+        const sameFileAEls = d.a
+          .map((i) => baseItems[i])
+          .filter((it) => it && it.file === anchorFile)
+          .map((it) => it.el);
+
+        for (const el of sameFileAEls) {
+          addClass(el, secIsSrc ? 'bt-trans' : 'bt-src');
+          if (!secIsSrc && isHiddenTrans) addClass(el, 'bt-src-primary');
+        }
+
+        const lastAEl = sameFileAEls[sameFileAEls.length - 1] || anchorEl;
         if (cfg.order === 'secondary-first') {
           parent.insertBefore(secP, anchorEl);
+        } else if (lastAEl.parentNode) {
+          lastAEl.parentNode.insertBefore(secP, lastAEl.nextSibling);
         } else {
           parent.insertBefore(secP, anchorEl.nextSibling);
         }
 
         if (effDisplay === 'details') {
           if (secIsSrc) {
-            if ((anchorEl.localName || '').toLowerCase() === 'p') {
-              wrapInFold(anchorEl, baseDoc, effLabel);
-            }
+            const pTransEls = sameFileAEls.filter((el) => (el.localName || '').toLowerCase() === 'p');
+            if (pTransEls.length) wrapInFold(pTransEls, anchorDoc, effLabel);
           } else {
-            wrapInFold(secP, baseDoc, effLabel);
+            wrapInFold(secP, anchorDoc, effLabel);
           }
         } else if (effDisplay === 'popup') {
           if (secIsSrc) {
-            if ((anchorEl.localName || '').toLowerCase() === 'p') {
-              noteCounter++;
-              moveToPopupFootnote(baseDoc, secP, anchorEl, noteCounter, effLabel);
+            const pTransEls = sameFileAEls.filter((el) => (el.localName || '').toLowerCase() === 'p');
+            if (pTransEls.length) {
+              const nc = (noteCounters.get(anchorFile) || 0) + 1;
+              noteCounters.set(anchorFile, nc);
+              moveToPopupFootnote(anchorDoc, secP, pTransEls, nc, effLabel);
             }
           } else {
-            noteCounter++;
-            moveToPopupFootnote(baseDoc, anchorEl, secP, noteCounter, effLabel);
+            const nc = (noteCounters.get(anchorFile) || 0) + 1;
+            noteCounters.set(anchorFile, nc);
+            moveToPopupFootnote(anchorDoc, lastAEl, secP, nc, effLabel);
           }
         }
 
-        modifiedFiles.add(plan.baseFile);
+        modifiedFiles.add(anchorFile);
         chRep.embedded++;
         if (d.flagged) {
           chRep.review.push({
@@ -770,6 +829,9 @@ export async function buildFromSession(session, onProgress = () => {}) {
       report.chapters.push(chRep);
     } else {
       // swap mode
+      const baseDoc = baseDocs.get(plan.baseFile);
+      const secDoc = secDocs.get(plan.secFile);
+      if (!baseDoc || !secDoc) continue;
       const biPs = collectBlocks(baseDoc).filter((el) =>
         (el.localName || '').toLowerCase() === 'p' && !isKoboJapaneseP(el) && cleanText(el.textContent)
       );

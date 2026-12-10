@@ -282,10 +282,17 @@ function renderReviewPanel() {
       .map(({ d, decIdx }) => renderSingleItemHtml(plan, d, planIdx, decIdx))
       .join('');
 
+    const baseLbl = plan.baseFiles && plan.baseFiles.length > 1
+      ? `${posixBasename(plan.baseFile)} (+${plan.baseFiles.length - 1})`
+      : posixBasename(plan.baseFile);
+    const secLbl = plan.secFiles && plan.secFiles.length > 1
+      ? `${posixBasename(plan.secFile)} (+${plan.secFiles.length - 1})`
+      : posixBasename(plan.secFile);
+
     htmlParts.push(`
       <details class="rv-chapter" open>
         <summary>
-          <span>${escapeHtml(posixBasename(plan.baseFile))} ← ${escapeHtml(posixBasename(plan.secFile))}</span>
+          <span>${escapeHtml(baseLbl)} ← ${escapeHtml(secLbl)}</span>
           <span class="badge badge-neutral">${flaggedItems.length} 条 · 章节相似度 ${plan.chapterSimilarity}</span>
         </summary>
         <div class="rv-ch-body">${itemsHtml}</div>
@@ -306,7 +313,9 @@ function renderChapterSummaryTable() {
   const rows = state.session.chapterPlans.map((plan) => {
     const applied = plan.decisions.filter((d) => d.action === 'apply' && d.b.length).length;
     const flagged = plan.decisions.filter((d) => d.flagged).length;
-    return `<tr><td>${escapeHtml(plan.baseFile)}</td><td>${escapeHtml(plan.secFile)}</td><td>${plan.chapterSimilarity}</td><td>${applied}</td><td>${flagged}</td></tr>`;
+    const bLabel = (plan.baseFiles || [plan.baseFile]).join(' + ');
+    const sLabel = (plan.secFiles || [plan.secFile]).join(' + ');
+    return `<tr><td>${escapeHtml(bLabel)}</td><td>${escapeHtml(sLabel)}</td><td>${plan.chapterSimilarity}</td><td>${applied}</td><td>${flagged}</td></tr>`;
   }).join('');
   const extraRows = state.session.unmatchedBaseFiles.map((f) =>
     `<tr><td>${escapeHtml(f)}</td><td><em>仅保留母版（如特典/版权页）</em></td><td>-</td><td>0</td><td>0</td></tr>`

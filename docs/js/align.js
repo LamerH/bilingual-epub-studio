@@ -234,6 +234,8 @@ function alignSegment(A, B, ratio, mode, gap, mergePenalty, band, bNomerge, aOff
   };
 
   const baseOffset = mode === 'same-cjk' ? 0.7 : 0.85;
+  const allowTriple = mode === 'cross';
+  const merge3Penalty = mergePenalty * 2.0;
   const cols = m + 1;
   const score = new Float64Array((n + 1) * cols).fill(NEG);
   const backI = new Int32Array((n + 1) * cols).fill(-1);
@@ -270,6 +272,16 @@ function alignSegment(A, B, ratio, mode, gap, mergePenalty, band, bNomerge, aOff
         const s = sim([i], [j, j + 1]);
         relax(i + 1, j + 2, 2 * s - baseOffset - mergePenalty);
       }
+      if (allowTriple) {
+        if (i + 2 < n && j < m) {
+          const s = sim([i, i + 1, i + 2], [j]);
+          relax(i + 3, j + 1, 2 * s - baseOffset - merge3Penalty);
+        }
+        if (i < n && j + 2 < m && !bNomerge.has(bOff + j) && !bNomerge.has(bOff + j + 1) && !bNomerge.has(bOff + j + 2)) {
+          const s = sim([i], [j, j + 1, j + 2]);
+          relax(i + 1, j + 3, 2 * s - baseOffset - merge3Penalty);
+        }
+      }
     }
   }
 
@@ -293,14 +305,17 @@ function alignSegment(A, B, ratio, mode, gap, mergePenalty, band, bNomerge, aOff
 export function alignMultilingual(aTexts, bTexts, opts = {}) {
   const {
     mode = 'auto',
-    gap = -0.4,
-    mergePenalty = 0.15,
-    band = 40,
+    gap = null,
+    mergePenalty = null,
+    band = null,
     bNomerge = new Set(),
     anchors = null,
   } = opts;
 
   const resolved = resolvePairMode(aTexts, bTexts, mode);
+  const effGap = gap === null ? (resolved === 'cross' ? -0.55 : -0.4) : gap;
+  const effMerge = mergePenalty === null ? (resolved === 'cross' ? 0.08 : 0.15) : mergePenalty;
+  const effBand = band === null ? (resolved === 'cross' ? 45 : 40) : band;
   const needGrams = resolved === 'same-cjk';
   const needTri = resolved === 'same-latin';
   const A = aTexts.map((t) => new ParaFeat(t, needGrams, needTri));
@@ -310,7 +325,7 @@ export function alignMultilingual(aTexts, bTexts, opts = {}) {
   const ratio = (totA > 0 && totB > 0) ? totB / totA : 1.0;
 
   if (!anchors || !anchors.length) {
-    return alignSegment(A, B, ratio, resolved, gap, mergePenalty, band, bNomerge);
+    return alignSegment(A, B, ratio, resolved, effGap, effMerge, effBand, bNomerge);
   }
   const clean = [...anchors]
     .filter(([a, b]) => a >= 0 && a < A.length && b >= 0 && b < B.length)
@@ -320,11 +335,11 @@ export function alignMultilingual(aTexts, bTexts, opts = {}) {
   let pa = 0, pb = 0;
   for (const [aa, bb] of clean) {
     if (aa < pa || bb < pb) continue;
-    out.push(...alignSegment(A.slice(pa, aa), B.slice(pb, bb), ratio, resolved, gap, mergePenalty, band, bNomerge, pa, pb));
+    out.push(...alignSegment(A.slice(pa, aa), B.slice(pb, bb), ratio, resolved, effGap, effMerge, effBand, bNomerge, pa, pb));
     out.push({ a: [aa], b: [bb], sim: 1.0 });
     pa = aa + 1; pb = bb + 1;
   }
-  out.push(...alignSegment(A.slice(pa), B.slice(pb), ratio, resolved, gap, mergePenalty, band, bNomerge, pa, pb));
+  out.push(...alignSegment(A.slice(pa), B.slice(pb), ratio, resolved, effGap, effMerge, effBand, bNomerge, pa, pb));
   return out;
 }
 

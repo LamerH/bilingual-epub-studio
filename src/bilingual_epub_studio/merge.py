@@ -34,6 +34,10 @@ HEADINGS = {NS + f"h{i}" for i in range(1, 7)}
 OPEN_BRACKETS = "「『（(【《“‘"
 _KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
 _INLINE_KEEP = {"ruby", "rt", "rp", "rb", "rtc", "em", "strong", "i", "b", "sup", "sub", "br"}
+_SKIP_FILE_RE = re.compile(
+    r"(^|/)(toc|nav|copyright|colophon|cover|titlepage|newsletter|caution|bookwalker)[^/]*\.x?html?$",
+    re.I,
+)
 
 BILINGUAL_CSS = """\
 /* Bilingual EPUB Studio */
@@ -107,7 +111,9 @@ class Options:
     min_chapter_paragraphs: int = 5
     names_path: str | None = None
     # lines of the good translation that are scanner/uploader credits, not story text
-    drop_patterns: tuple[str, ...] = (r"录入|轻之国度|图源|转自|百合会|LKID|扫图|仅供个人学习|禁作商业|更多小说与漫画",)
+    drop_patterns: tuple[str, ...] = (
+        r"录入|轻之国度|图源|转自|百合会|LKID|扫图|仅供个人学习|禁作商业|更多小说与漫画|轻小说文库|wenku8",
+    )
     anchor_sim: float = 0.3        # neighbours must reach this for a dissimilar 1:1 pair to be trusted
 
 
@@ -309,11 +315,12 @@ def _ensure_footnotes_section(root: etree._Element) -> etree._Element:
 def _move_to_popup_footnote(
     root: etree._Element,
     src_el: etree._Element,
-    trans_el: etree._Element,
+    trans_els: etree._Element | list[etree._Element],
     note_num: int,
     label: str = "译",
 ) -> None:
-    """Attach an EPUB3 noteref link to src_el and move trans_el into <aside epub:type='footnote'> at chapter end."""
+    """Attach an EPUB3 noteref link to src_el and move trans_els into <aside epub:type='footnote'> at chapter end."""
+    els = trans_els if isinstance(trans_els, list) else [trans_els]
     nsmap = None if root.nsmap.get("epub") == EPUB_NS else {"epub": EPUB_NS}
     fn_id = f"bt-fn-{note_num}"
     ref_id = f"bt-ref-{note_num}"
@@ -326,37 +333,89 @@ def _move_to_popup_footnote(
     a.set("href", f"#{fn_id}")
     a.text = label
 
-    parent = trans_el.getparent()
-    if parent is not None:
-        parent.remove(trans_el)
-    trans_el.tail = None
-
     sec = _ensure_footnotes_section(root)
     aside = etree.SubElement(sec, ASIDE, nsmap=nsmap)
     aside.set("class", "bt-footnote")
     aside.set(EPUB_TYPE, "footnote")
     aside.set("role", "doc-footnote")
     aside.set("id", fn_id)
-    aside.append(trans_el)
+    for el in els:
+        parent = el.getparent()
+        if parent is not None:
+            parent.remove(el)
+        el.tail = None
+        aside.append(el)
 
 
-def _wrap_in_fold(el: etree._Element, label: str = "译文") -> etree._Element:
-    """Wrap a paragraph element inside a native HTML5 <details class='bt-fold'> collapsible block."""
-    parent = el.getparent()
+def _wrap_in_fold(els_or_el: etree._Element | list[etree._Element], label: str = "译文") -> etree._Element:
+    """Wrap one or more paragraph elements inside a native HTML5 <details class='bt-fold'> collapsible block."""
+    els = els_or_el if isinstance(els_or_el, list) else [els_or_el]
+    first = els[0]
+    parent = first.getparent()
     if parent is None:
-        return el
-    idx = parent.index(el)
+        return first
+    idx = parent.index(first)
     det = etree.Element(DETAILS)
     det.set("class", "bt-fold")
     summ = etree.SubElement(det, SUMMARY)
     summ.set("class", "bt-fold-summary")
     summ.text = label.strip() or "译文"
-    det.tail = el.tail
-    el.tail = None
-    parent.remove(el)
-    det.append(el)
+    det.tail = els[-1].tail
+    for el in els:
+        p = el.getparent()
+        if p is not None:
+            p.remove(el)
+        el.tail = None
+        det.append(el)
     parent.insert(idx, det)
     return det
+
+
+def _group_logical_chapters(
+    ep: Epub,
+    docs: dict[str, etree._Element],
+    spine: list[str],
+    filt: str,
+    drop: re.Pattern | None,
+    min_paras: int,
+    count_p_only: bool = True,
+) -> list[tuple[list[str], list[tuple[str, etree._Element, str]]]]:
+    """Group illustration-split spine files into logical chapters using TOC boundaries."""
+    starts = ep.toc_starts()
+    use_toc = len(starts) >= 3
+    groups: list[tuple[list[str], list[tuple[str, etree._Element, str]]]] = []
+    cur_files: list[str] = []
+    cur_items: list[tuple[str, etree._Element, str]] = []
+
+    def _flush() -> None:
+        nonlocal cur_files, cur_items
+        if cur_items:
+            groups.append((cur_files, cur_items))
+            cur_files, cur_items = [], []
+
+    for n in spine:
+        root = docs.get(n)
+        if root is None:
+            continue
+        if _SKIP_FILE_RE.search(n) or _is_toc(root):
+            _flush()
+            continue
+        items = _extract_items(root, filt, drop)
+        if not items:
+            # Pure illustration / divider page: keep current logical chapter open
+            continue
+        if (not use_toc or n in starts) and cur_items:
+            _flush()
+        cur_files.append(n)
+        cur_items.extend((t, e, n) for t, e in items)
+    _flush()
+
+    out = []
+    for fs, its in groups:
+        cnt = sum(1 for _, e, _ in its if e.tag == P) if count_p_only else len(its)
+        if cnt >= min_paras:
+            out.append((fs, its))
+    return out
 
 
 def _inject_stylesheet(ep: Epub, docs: dict[str, etree._Element], modified_files: set[str]) -> None:
@@ -438,62 +497,53 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
     sec_spine = [n for n in sec.spine_paths() if n in sec.files and n.lower().endswith((".xhtml", ".html", ".htm"))]
     sec_docs = {n: parse_xhtml(sec.files[n]).root for n in sec_spine}
 
-    # 2. Extract base chapters
+    # 2. Extract base logical chapters (grouping illustration-split spine files via TOC)
     drop = re.compile("|".join(opts.drop_patterns)) if opts.drop_patterns else None
     base_spine = [n for n in base.spine_paths() if n in base_docs]
-    base_chs: list[tuple[str, list[tuple[str, etree._Element]]]] = []
-    for n in base_spine:
-        root = base_docs[n]
-        if _is_toc(root):
-            continue
-        items = _extract_items(root, "all", drop)
-        if sum(1 for _, e in items if e.tag == P) >= opts.min_chapter_paragraphs:
-            base_chs.append((n, items))
+    base_chs = _group_logical_chapters(base, base_docs, base_spine, "all", drop, opts.min_chapter_paragraphs, True)
 
-    base_sample = [t for _, items in base_chs[:3] for t, _ in items[:40]]
+    base_sample = [t for _, items in base_chs[:3] for t, _, _ in items[:40]]
     base_script = detect_script(base_sample)
 
-    # 3. Extract secondary chapters with noise filtering
+    # 3. Extract secondary logical chapters with noise filtering
     eff_filter = opts.extract_filter
     if eff_filter == "auto":
         eff_filter = _detect_book_filter(sec_docs, sec_spine, base_script)
     report["extract_filter"] = eff_filter
-    sec_chs: list[tuple[str, list[tuple[str, etree._Element]]]] = []
-    for n in sec_spine:
-        root = sec_docs[n]
-        if _is_toc(root):
-            continue
-        items = _extract_items(root, eff_filter, drop)
-        if len(items) >= opts.min_chapter_paragraphs:
-            sec_chs.append((n, items))
+    sec_chs = _group_logical_chapters(sec, sec_docs, sec_spine, eff_filter, drop, opts.min_chapter_paragraphs, False)
 
-    sec_sample = [t for _, items in sec_chs[:3] for t, _ in items[:40]]
+    sec_sample = [t for _, items in sec_chs[:3] for t, _, _ in items[:40]]
     resolved_pair = resolve_pair_mode(base_sample, sec_sample, opts.lang_pair)
     report["lang_pair_resolved"] = resolved_pair
 
     # 4. Align chapters
     matches = align_chapters_multilingual(
-        [[t for t, _ in items] for _, items in base_chs],
-        [[t for t, _ in items] for _, items in sec_chs],
+        [[t for t, _, _ in items] for _, items in base_chs],
+        [[t for t, _, _ in items] for _, items in sec_chs],
         mode=resolved_pair,
     )
     matched_base = {a for a, _, _ in matches}
-    for i, (n, _) in enumerate(base_chs):
+    for i, (fs, _) in enumerate(base_chs):
         if i not in matched_base:
-            report["chapters"].append({"base_file": n, "status": "kept_base_only"})
+            report["chapters"].append({"base_file": fs[0], "base_files": fs, "status": "kept_base_only"})
 
     # 5. Paragraph alignment + injection
     total_embedded = total_flagged = 0
     modified_files: set[str] = set()
+    note_counters: dict[str, int] = {}
     for ai, bj, csim in matches:
-        base_name, base_items = base_chs[ai]
-        sec_name, sec_items = sec_chs[bj]
-        a_texts = [t for t, _ in base_items]
-        b_texts = [t for t, _ in sec_items]
+        base_files, base_items = base_chs[ai]
+        sec_files, sec_items = sec_chs[bj]
+        base_name = base_files[0]
+        sec_name = sec_files[0]
+        a_texts = [t for t, _, _ in base_items]
+        b_texts = [t for t, _, _ in sec_items]
         pairs = align_multilingual(a_texts, b_texts, mode=resolved_pair)
         ch = {
             "base_file": base_name,
+            "base_files": base_files,
             "secondary_file": sec_name,
+            "secondary_files": sec_files,
             "chapter_similarity": round(csim, 3),
             "base_paragraphs": len(a_texts),
             "secondary_paragraphs": len(b_texts),
@@ -506,13 +556,19 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
             q = pairs[k]
             return len(q.a) == 1 and len(q.b) == 1 and q.sim >= opts.anchor_sim
 
-        note_counter = 0
         for k, pr in enumerate(pairs):
             anchored = (
                 pr.a and pr.b and len(pr.a) == 1 and len(pr.b) == 1
                 and k > 0 and k + 1 < len(pairs) and trusted(k - 1) and trusted(k + 1)
             )
             if not pr.a or not pr.b:
+                if pr.a and not pr.b:
+                    ch["skipped"].append({
+                        "kind": "unmatched_base",
+                        "sim": 0.0,
+                        "base": " | ".join(a_texts[i] for i in pr.a)[:120],
+                        "secondary": "",
+                    })
                 continue
             if pr.sim < opts.min_sim and not anchored:
                 ch["skipped"].append({
@@ -523,6 +579,7 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
                 continue
 
             anchor_el = base_items[pr.a[0]][1]
+            anchor_file = base_items[pr.a[0]][2]
             parent = anchor_el.getparent()
             if parent is None:
                 continue
@@ -541,30 +598,42 @@ def _merge_embed(base_path: str, sec_path: str, out_path: str | None, opts: Opti
                         sec_p[-1].tail = (sec_p[-1].tail or "") + " "
                 _append_clean_inline(sec_items[j][1], sec_p)
 
+            same_file_a_els = [base_items[i][1] for i in pr.a if base_items[i][2] == anchor_file]
             pos = parent.index(anchor_el)
             if opts.order == "secondary-first":
                 parent.insert(pos, sec_p)
-                _add_class(anchor_el, "bt-trans")
-                if anchor_el.tag == P:
+                for el in same_file_a_els:
+                    _add_class(el, "bt-trans")
+                p_trans_els = [el for el in same_file_a_els if el.tag == P]
+                if p_trans_els:
                     if eff_display == "details":
-                        _wrap_in_fold(anchor_el, eff_label)
+                        _wrap_in_fold(p_trans_els, eff_label)
                     elif eff_display == "popup":
-                        note_counter += 1
-                        _move_to_popup_footnote(base_docs[base_name], sec_p, anchor_el, note_counter, eff_label)
+                        note_counters[anchor_file] = note_counters.get(anchor_file, 0) + 1
+                        _move_to_popup_footnote(base_docs[anchor_file], sec_p, p_trans_els, note_counters[anchor_file], eff_label)
             else:
-                _add_class(anchor_el, "bt-src")
-                if is_hidden_trans:
-                    _add_class(anchor_el, "bt-src-primary")
-                parent.insert(pos + 1, sec_p)
+                for el in same_file_a_els:
+                    _add_class(el, "bt-src")
+                    if is_hidden_trans:
+                        _add_class(el, "bt-src-primary")
+                last_el = same_file_a_els[-1]
+                last_parent = last_el.getparent()
+                if last_parent is not None:
+                    last_parent.insert(last_parent.index(last_el) + 1, sec_p)
+                else:
+                    parent.insert(pos + 1, sec_p)
                 if eff_display == "details":
                     _wrap_in_fold(sec_p, eff_label)
                 elif eff_display == "popup":
-                    note_counter += 1
-                    _move_to_popup_footnote(base_docs[base_name], anchor_el, sec_p, note_counter, eff_label)
+                    note_counters[anchor_file] = note_counters.get(anchor_file, 0) + 1
+                    _move_to_popup_footnote(base_docs[anchor_file], last_el, sec_p, note_counters[anchor_file], eff_label)
 
-            modified_files.add(base_name)
+            modified_files.add(anchor_file)
             ch["embedded"] += 1
-            if pr.sim < opts.low_sim or len(pr.a) != len(pr.b):
+            # In cross-lingual modes (e.g. EN-ZH), 2:1 / 3:1 merges are common; only flag low-confidence merges
+            merge_thresh = 0.55 if resolved_pair == "cross" else 1.01
+            is_low = pr.sim < (merge_thresh if len(pr.a) != len(pr.b) else opts.low_sim)
+            if is_low:
                 ch["review"].append({
                     "sim": round(pr.sim, 3),
                     "shape": f"{len(pr.a)}:{len(pr.b)}",

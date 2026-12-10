@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import posixpath
+import urllib.parse
 import zipfile
 from pathlib import Path
 
 from lxml import etree
 
-from .xmlfix import strict_check
+from .xmlfix import XHTML_NS, parse_xhtml, strict_check
 
 XML_LIKE = (".xhtml", ".html", ".htm", ".opf", ".ncx", ".xml", ".svg")
 
@@ -50,8 +51,43 @@ class Epub:
         for ref in opf.iterfind(".//{*}spine/{*}itemref"):
             href = manifest.get(ref.get("idref"))
             if href:
-                out.append(posixpath.normpath(posixpath.join(base, href)))
+                out.append(posixpath.normpath(posixpath.join(base, urllib.parse.unquote(href))))
         return out
+
+    def toc_starts(self) -> set[str]:
+        """Return normalized archive paths referenced by EPUB3 nav TOC or EPUB2 toc.ncx."""
+        starts: set[str] = set()
+        opf = self.opf()
+        opf_dir = posixpath.dirname(self.opf_path)
+        for item in opf.iterfind(".//{*}manifest/{*}item"):
+            props = (item.get("properties") or "").split()
+            if "nav" in props and item.get("href"):
+                npath = posixpath.normpath(posixpath.join(opf_dir, urllib.parse.unquote(item.get("href"))))
+                if npath in self.files:
+                    try:
+                        root = parse_xhtml(self.files[npath]).root
+                        ndir = posixpath.dirname(npath)
+                        for a in root.iter("{" + XHTML_NS + "}a"):
+                            href = (a.get("href") or "").split("#")[0]
+                            if href and not href.startswith(("http://", "https://", "mailto:")):
+                                starts.add(posixpath.normpath(posixpath.join(ndir, urllib.parse.unquote(href))))
+                    except Exception:
+                        pass
+        if not starts:
+            for item in opf.iterfind(".//{*}manifest/{*}item"):
+                if item.get("media-type") == "application/x-dtbncx+xml" and item.get("href"):
+                    cpath = posixpath.normpath(posixpath.join(opf_dir, urllib.parse.unquote(item.get("href"))))
+                    if cpath in self.files:
+                        try:
+                            ncx = etree.fromstring(self.files[cpath])
+                            cdir = posixpath.dirname(cpath)
+                            for c in ncx.iterfind(".//{*}content"):
+                                src = (c.get("src") or "").split("#")[0]
+                                if src:
+                                    starts.add(posixpath.normpath(posixpath.join(cdir, urllib.parse.unquote(src))))
+                        except Exception:
+                            pass
+        return starts
 
 
 def validate(epub: Epub) -> list[tuple[str, str]]:

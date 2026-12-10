@@ -272,3 +272,23 @@ def test_embed_mode_popup_footnote(tmp_path: Path):
     # Extra chapter without original counterpart stays untouched
     extra_txt = out.files["OEBPS/text/extra1.xhtml"].decode("utf-8")
     assert "noteref" not in extra_txt and "特典一。" in extra_txt
+
+
+def test_cross_lingual_3to1_merge():
+    cn = [
+        "「你在干嘛？」",
+        "他并没有想要和她扯上关系之类的动机。",
+        "可是，把露出那种表情的人放着不管，总觉得良心过不去。",
+        "只是这样而已。",
+        "「谢谢你。」",
+    ]
+    en = [
+        '"What are you doing?"',
+        "He wasn't really looking to make any kind of connection with her. Still, leaving someone with that expression on her face didn't sit right with his conscience. That was all it was.",
+        '"Thank you."',
+    ]
+    pairs = align_multilingual(cn, en, mode="cross")
+    mapping = {tuple(p.a): tuple(p.b) for p in pairs if p.a and p.b}
+    assert mapping[(0,)] == (0,)
+    assert mapping[(1, 2, 3)] == (1,)
+    assert mapping[(4,)] == (2,)

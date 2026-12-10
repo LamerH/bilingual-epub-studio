@@ -277,6 +277,8 @@ def _align_segment(A: list[ParaFeat], B: list[ParaFeat], ratio: float, mode: str
         return v
 
     base_offset = 0.7 if mode == "same-cjk" else 0.85
+    allow_triple = mode == "cross"
+    merge3_penalty = merge_penalty * 2.0
     score = [[NEG] * (m + 1) for _ in range(n + 1)]
     back: list[list[tuple | None]] = [[None] * (m + 1) for _ in range(n + 1)]
     score[0][0] = 0.0
@@ -299,6 +301,16 @@ def _align_segment(A: list[ParaFeat], B: list[ParaFeat], ratio: float, mode: str
             if i < n and j + 1 < m and (b_offset + j) not in b_nomerge and (b_offset + j + 1) not in b_nomerge:
                 s = sim((i,), (j, j + 1))
                 cands.append((i + 1, j + 2, 2 * s - base_offset - merge_penalty, (1, 2)))
+            if allow_triple:
+                if i + 2 < n and j < m:
+                    s = sim((i, i + 1, i + 2), (j,))
+                    cands.append((i + 3, j + 1, 2 * s - base_offset - merge3_penalty, (3, 1)))
+                if (i < n and j + 2 < m
+                        and (b_offset + j) not in b_nomerge
+                        and (b_offset + j + 1) not in b_nomerge
+                        and (b_offset + j + 2) not in b_nomerge):
+                    s = sim((i,), (j, j + 1, j + 2))
+                    cands.append((i + 1, j + 3, 2 * s - base_offset - merge3_penalty, (1, 3)))
             for ni, nj, d, step in cands:
                 if score[ni][nj] < cur + d:
                     score[ni][nj] = cur + d
@@ -320,14 +332,17 @@ def align_multilingual(
     a_texts: list[str],
     b_texts: list[str],
     mode: str = "auto",
-    gap: float = -0.4,
-    merge_penalty: float = 0.15,
-    band: int = 40,
+    gap: float | None = None,
+    merge_penalty: float | None = None,
+    band: int | None = None,
     b_nomerge: frozenset[int] = frozenset(),
     anchors: list[tuple[int, int]] | None = None,
 ) -> list[Pair]:
     """Multilingual band-limited Needleman-Wunsch with optional manual (ai, bj) anchors."""
     resolved = resolve_pair_mode(a_texts, b_texts, mode)
+    eff_gap = (-0.55 if resolved == "cross" else -0.4) if gap is None else gap
+    eff_merge = (0.08 if resolved == "cross" else 0.15) if merge_penalty is None else merge_penalty
+    eff_band = (45 if resolved == "cross" else 40) if band is None else band
     need_grams = resolved == "same-cjk"
     need_tri = resolved == "same-latin"
     A = [ParaFeat(t, need_grams=need_grams, need_tri=need_tri) for t in a_texts]
@@ -337,7 +352,7 @@ def align_multilingual(
     ratio = (total_b / total_a) if total_a > 0 and total_b > 0 else 1.0
 
     if not anchors:
-        return _align_segment(A, B, ratio, resolved, gap, merge_penalty, band, b_nomerge)
+        return _align_segment(A, B, ratio, resolved, eff_gap, eff_merge, eff_band, b_nomerge)
 
     clean_anchors = sorted({(a, b) for a, b in anchors if 0 <= a < len(A) and 0 <= b < len(B)})
     out: list[Pair] = []
@@ -345,10 +360,10 @@ def align_multilingual(
     for aa, bb in clean_anchors:
         if aa < pa or bb < pb:
             continue
-        out.extend(_align_segment(A[pa:aa], B[pb:bb], ratio, resolved, gap, merge_penalty, band, b_nomerge, pa, pb))
+        out.extend(_align_segment(A[pa:aa], B[pb:bb], ratio, resolved, eff_gap, eff_merge, eff_band, b_nomerge, pa, pb))
         out.append(Pair([aa], [bb], 1.0))
         pa, pb = aa + 1, bb + 1
-    out.extend(_align_segment(A[pa:], B[pb:], ratio, resolved, gap, merge_penalty, band, b_nomerge, pa, pb))
+    out.extend(_align_segment(A[pa:], B[pb:], ratio, resolved, eff_gap, eff_merge, eff_band, b_nomerge, pa, pb))
     return out
 
 
