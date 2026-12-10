@@ -169,6 +169,10 @@ function statusBadgeInfo(d) {
   return { cls: 'badge-pending', text: '待复查' };
 }
 
+function charLen(text) {
+  return (text || '').replace(/\s+/g, '').length;
+}
+
 function buildDropdownOptions(plan, d) {
   const opts = [];
   const seen = new Set();
@@ -186,22 +190,71 @@ function buildDropdownOptions(plan, d) {
     addOpt(d.origB, '[原自动合并] ');
   }
   if (d.b.length > 1) {
-    addOpt(d.b, '[当前合并] ');
+    addOpt(d.b, `[当前已并 ${d.b.length} 段] `);
   }
 
   const center = d.b.length ? d.b[0] : d.approxB;
-  const lo = Math.max(0, center - 6);
-  const hi = Math.min(plan.bTexts.length - 1, center + 6);
+  const lo = Math.max(0, center - 8);
+  const hi = Math.min(plan.bTexts.length - 1, center + 8);
   for (let j = lo; j <= hi; j++) {
     const delta = j - center;
-    const tag = delta === 0 ? '[当前] ' : (delta > 0 ? `[+${delta}] ` : `[${delta}] `);
+    const tag = delta === 0 ? '[当前起点] ' : (delta > 0 ? `[+${delta}] ` : `[${delta}] `);
     addOpt([j], tag);
   }
-  // Also offer merging current + next paragraph if useful
-  if (center + 1 < plan.bTexts.length) {
-    addOpt([center, center + 1], '[合并两段] ');
-  }
   return opts;
+}
+
+function renderRightColBody(plan, d, isSkipped) {
+  const snippet = (idx) => {
+    const t = plan.bTexts[idx] || '';
+    return t.length > 68 ? t.slice(0, 68) + '…' : t;
+  };
+
+  if (isSkipped || !d.b.length) {
+    const mainText = d.b.length
+      ? `<div class="rv-text muted-strike">${escapeHtml(d.b.map((j) => plan.bTexts[j] || '').join('\n'))}</div>`
+      : '<div class="rv-text muted-strike">（当前无对照段落，可点下方选用或通过下拉框选择）</div>';
+    const approx = d.approxB;
+    const ghostHint = (approx >= 0 && approx < plan.bTexts.length)
+      ? `<div class="rv-ghost rv-ghost-bottom">
+           <span class="rv-ghost-text">参考 #${approx}: ${escapeHtml(snippet(approx))}</span>
+           <button type="button" class="rv-mini-btn" data-act="pick-approx" data-idx="${approx}">+ 选用 #${approx}</button>
+         </div>`
+      : '';
+    return mainText + ghostHint;
+  }
+
+  const bs = [...d.b].sort((x, y) => x - y);
+  const firstB = bs[0];
+  const lastB = bs[bs.length - 1];
+
+  const topGhost = firstB > 0
+    ? `<div class="rv-ghost rv-ghost-top">
+         <span class="rv-ghost-text">#${firstB - 1}: ${escapeHtml(snippet(firstB - 1))}</span>
+         <button type="button" class="rv-mini-btn" data-act="add-prev">▲ 并入上一段</button>
+       </div>`
+    : '';
+
+  const segsHtml = bs.map((j, pos) => {
+    const canRemove = bs.length > 1 && (pos === 0 || pos === bs.length - 1);
+    const delBtn = canRemove
+      ? `<button type="button" class="rv-seg-del" data-act="remove-b" data-idx="${j}" title="移除该段">移除</button>`
+      : '';
+    return `
+      <div class="rv-seg">
+        <div class="rv-seg-hdr"><span>#${j}</span>${delBtn}</div>
+        <div class="rv-text">${escapeHtml(plan.bTexts[j] || '')}</div>
+      </div>`;
+  }).join('');
+
+  const bottomGhost = lastB + 1 < plan.bTexts.length
+    ? `<div class="rv-ghost rv-ghost-bottom">
+         <span class="rv-ghost-text">#${lastB + 1}: ${escapeHtml(snippet(lastB + 1))}</span>
+         <button type="button" class="rv-mini-btn" data-act="add-next">▼ 并入下一段</button>
+       </div>`
+    : '';
+
+  return topGhost + `<div class="rv-seg-list">${segsHtml}</div>` + bottomGhost;
 }
 
 function renderSingleItemHtml(plan, d, planIdx, decIdx) {
@@ -212,16 +265,17 @@ function renderSingleItemHtml(plan, d, planIdx, decIdx) {
 
   const baseIdxLabel = d.a.map((i) => `#${i}`).join(' + ');
   const baseText = d.a.map((i) => plan.aTexts[i] || '').join('\n');
+  const baseChars = charLen(baseText);
 
   const isSkipped = d.action === 'skip' || !d.b.length;
-  const secIdxLabel = d.b.length ? d.b.map((j) => `#${j}`).join(' + ') : '无匹配';
-  const secText = d.b.length
-    ? d.b.map((j) => plan.bTexts[j] || '').join('\n')
-    : '（当前无对照段落，可通过下方下拉框手动选择相邻段落，或保持跳过）';
+  const sortedB = [...d.b].sort((x, y) => x - y);
+  const secIdxLabel = sortedB.length ? sortedB.map((j) => `#${j}`).join(' + ') : '无匹配';
+  const secChars = isSkipped ? 0 : charLen(sortedB.map((j) => plan.bTexts[j] || '').join(''));
+  const liveShape = `${d.a.length}:${isSkipped ? 0 : sortedB.length}`;
 
-  const curVal = d.b.join(',');
+  const curVal = sortedB.join(',');
   const optionsHtml = [
-    '<option value="">— 选择对照段落（前后相邻 ±6 段）—</option>',
+    '<option value="">— 快速跳转起点（前后 ±8 段）—</option>',
     ...buildDropdownOptions(plan, d).map((o) =>
       `<option value="${o.val}" ${!isSkipped && o.val === curVal ? 'selected' : ''}>${escapeHtml(o.label)}</option>`
     ),
@@ -229,13 +283,15 @@ function renderSingleItemHtml(plan, d, planIdx, decIdx) {
 
   const leftTitle = state.session.cfg.mode === 'swap' ? `旧双语母版段落 (${baseIdxLabel})` : `母版段落 (${baseIdxLabel})`;
   const rightTitle = state.session.cfg.mode === 'swap' ? `目标译文对照段落 (${secIdxLabel})` : `提取的对照段落 (${secIdxLabel})`;
+  const canReset = d.status === 'adjusted' && sortedB.join(',') !== d.origB.join(',');
 
   return `
     <div class="rv-item ${stCls}" data-plan="${planIdx}" data-dec="${decIdx}">
       <div class="rv-meta">
         <span class="badge ${badge.cls}">${badge.text}</span>
         <span class="badge badge-neutral">相似度 ${d.sim}</span>
-        <span class="badge badge-neutral">比例 ${d.shape}</span>
+        <span class="badge badge-neutral">比例 ${liveShape}</span>
+        <span class="badge badge-neutral">长度：左 ${baseChars} ↔ 右 ${secChars}</span>
       </div>
       <div class="rv-cols">
         <div class="rv-col">
@@ -244,12 +300,13 @@ function renderSingleItemHtml(plan, d, planIdx, decIdx) {
         </div>
         <div class="rv-col">
           <div class="rv-col-hdr">${escapeHtml(rightTitle)}</div>
-          <div class="rv-text ${isSkipped ? 'muted-strike' : ''}">${escapeHtml(secText)}</div>
+          ${renderRightColBody(plan, d, isSkipped)}
         </div>
       </div>
       <div class="rv-controls">
         <button type="button" class="rv-btn btn-ok ${d.status === 'confirmed' ? 'active' : ''}" data-act="confirm" ${d.b.length ? '' : 'disabled'}>✓ 确认采用当前配对</button>
-        <select class="rv-select" data-act="adjust" aria-label="调整匹配段落">${optionsHtml}</select>
+        <select class="rv-select" data-act="adjust" aria-label="快速跳转起点段落">${optionsHtml}</select>
+        ${canReset ? '<button type="button" class="rv-btn" data-act="reset">↺ 恢复自动</button>' : ''}
         <button type="button" class="rv-btn btn-skip ${d.status === 'skipped' ? 'active' : ''}" data-act="skip">✕ 跳过（仅保留母版）</button>
       </div>
     </div>`;
@@ -453,13 +510,46 @@ $('rv-list').addEventListener('click', (e) => {
   const plan = state.session.chapterPlans[planIdx];
   const d = plan.decisions[decIdx];
 
-  if (btn.dataset.act === 'confirm') {
+  const act = btn.dataset.act;
+  if (act === 'confirm') {
     if (!d.b.length) return;
     d.action = 'apply';
     d.status = 'confirmed';
-  } else if (btn.dataset.act === 'skip') {
+  } else if (act === 'skip') {
     d.action = 'skip';
     d.status = 'skipped';
+  } else if (act === 'add-prev') {
+    const bs = [...d.b].sort((x, y) => x - y);
+    if (bs.length && bs[0] > 0) {
+      d.b = [bs[0] - 1, ...bs];
+      d.action = 'apply';
+      d.status = 'adjusted';
+    }
+  } else if (act === 'add-next') {
+    const bs = [...d.b].sort((x, y) => x - y);
+    if (bs.length && bs[bs.length - 1] + 1 < plan.bTexts.length) {
+      d.b = [...bs, bs[bs.length - 1] + 1];
+      d.action = 'apply';
+      d.status = 'adjusted';
+    }
+  } else if (act === 'remove-b') {
+    const remIdx = Number(btn.dataset.idx);
+    if (d.b.length > 1) {
+      d.b = d.b.filter((x) => x !== remIdx);
+      d.action = 'apply';
+      d.status = 'adjusted';
+    }
+  } else if (act === 'pick-approx') {
+    const idx = Number(btn.dataset.idx);
+    if (idx >= 0 && idx < plan.bTexts.length) {
+      d.b = [idx];
+      d.action = 'apply';
+      d.status = 'adjusted';
+    }
+  } else if (act === 'reset') {
+    d.b = [...d.origB];
+    d.action = d.b.length ? 'apply' : 'skip';
+    d.status = 'pending';
   }
 
   // Re-render only this single card in place so scroll doesn't jump
