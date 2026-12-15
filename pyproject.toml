@@ -1,7 +1,7 @@
 [project]
 name = "bilingual-epub-studio"
-version = "0.1.0"
-description = "Merge a bilingual (JA/ZH) EPUB with a better Chinese translation and add Hepburn romaji ruby to Japanese kanji."
+version = "0.2.0"
+description = "Zero-server Web App & Python CLI for creating clean multilingual bilingual EPUBs with flexible base layout, visual paragraph review, and EPUB3 popup translations."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

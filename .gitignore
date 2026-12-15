@@ -37,7 +37,6 @@ mimetype
 report*.json
 alignment*.json
 names.csv
-!names.example.csv
 
 # ---- Python ----
 __pycache__/
