@@ -122,6 +122,7 @@ uv run epub-merge validate bilingual.epub
 bilingual-epub-studio/
 ├── docs/                           # 纯前端零构建 Web 应用（直接由 GitHub Pages 托管）
 │   ├── index.html                  # 主界面与待复查段落可视化校对工作台
+│   ├── favicon.svg                 # 极简双色开本纯矢量网页图标
 │   ├── style.css                   # 响应式亮/暗双主题样式
 │   └── js/
 │       ├── zip.js                  # 零依赖 EPUB ZIP 读写引擎（基于原生 CompressionStream）

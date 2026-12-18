@@ -68,6 +68,20 @@ header {
   margin-bottom: 24px;
 }
 
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.brand-icon {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(31, 35, 40, 0.08);
+}
+
 header h1 {
   margin: 0;
   font-size: 1.65rem;

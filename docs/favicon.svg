@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Bilingual EPUB Studio">
+  <!-- Warm paper rounded-square background -->
+  <rect x="0.5" y="0.5" width="63" height="63" rx="14" fill="#f5f3eb" stroke="#e2ddd3" stroke-opacity="0.7" stroke-width="1"/>
+
+  <!-- Left page (soft muted sage green) -->
+  <path d="M10.5 18.0 Q10.5 14.5 14.0 14.5 C21.5 14.5 27.8 16.8 32.0 21.5 L32.3 21.8 V49.2 L32.0 49.5 C27.8 45.0 21.5 43.0 14.0 43.0 Q10.5 43.0 10.5 39.5 Z" fill="#a2c6b6"/>
+
+  <!-- Right page (deep forest green) -->
+  <path d="M53.5 18.0 Q53.5 14.5 50.0 14.5 C42.5 14.5 36.2 16.8 32.0 21.5 V49.5 C36.2 45.0 42.5 43.0 50.0 43.0 Q53.5 43.0 53.5 39.5 Z" fill="#1f5c43"/>
+</svg>
